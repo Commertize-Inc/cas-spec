@@ -1,5 +1,7 @@
 # CAS-1: Commertize Agent Standard, version 1 (draft)
 
+CAS is a proposed standard; no standards body has adopted it.
+
 Status: **draft for public review**, spec version `cas-1.0`. Nothing in this document is final until it is tagged `cas-1.0` in this repository. Editor: Commertize, Inc. Licence: CC-BY-4.0 (see `LICENSE-SPEC`).
 
 Networks: the examples and conformance vectors in this draft use Base Sepolia (chain id 84532), a test network. No mainnet credential contract exists, and this repository publishes no contract address.
