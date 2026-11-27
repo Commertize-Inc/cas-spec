@@ -21,7 +21,7 @@ This repository holds the draft specification, a reference verifier and the conf
 | `packages/`, `scripts/`, `conformance/vectors/`, test generators, any `*.schema.json` | Apache-2.0 (`LICENSE`) |
 | Specification prose (`spec/*.md`), `conformance/README.md` and the other `*.md` documentation | CC BY 4.0 (`LICENSE-SPEC`) |
 
-Copyright, the patent non-assert for conforming implementations and the trademark policy are in `NOTICE`.
+Copyright and the trademark policy are in `NOTICE`.
 
 The specification and code are provided as is, without warranty (see the licences). A relying party decides for itself whom to trust and what to allow; CAS results are inputs to that decision, not advice.
 
@@ -62,4 +62,4 @@ Issues and pull requests are welcome; see `CONTRIBUTING.md` and `CODE_OF_CONDUCT
 
 ## Trademarks
 
-"Commertize", "Commertize Agent Standard" and the "CAS-1 Conformant" marks are trademarks of Commertize, Inc. No registration is claimed. The licences above grant no rights in these names or in any Commertize logo. An implementation that passes the published conformance vectors may say it is "compatible with CAS-1, version <v>", with that wording only, not in a product, company or domain name, no logo and no implied endorsement. Any other claim made with a Commertize name needs a written agreement with Commertize, Inc. The full policy is in `NOTICE`, and the badge rule is in `conformance/README.md`.
+"Commertize", "Commertize Agent Standard" and the "CAS-1 Conformant" marks are claimed as trademarks of Commertize, Inc. No registration is claimed. The licences above grant no general trademark licence; they do not restrict customary descriptions of origin, required attribution or other uses permitted by law. A verifier that passes every published vector in an identified CAS-1 verifier conformance suite may truthfully state that result, naming the suite and specification versions. Such a statement is self-declared and does not mean that Commertize, Inc. has tested, sponsored or endorsed the verifier. Use of a Commertize logo, or any other use of a Commertize mark that suggests approval by Commertize, Inc., needs written permission, except where the law permits otherwise. The full policy is in `NOTICE`, and the badge rule is in `conformance/README.md`.
