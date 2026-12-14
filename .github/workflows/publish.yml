@@ -1,9 +1,33 @@
 # Publishes @commertize/cas-verify to npm with provenance.
 #
 # Manual trigger only (workflow_dispatch): nothing publishes on a push, a tag,
-# a release or a pull request. The run must start from main, the version typed
-# in must equal packages/verify-ts/package.json, and the job runs in the
-# `release` environment, which requires the maintainer's approval.
+# a release or a pull request. The version typed in must equal
+# packages/verify-ts/package.json.
+#
+# PRECONDITIONS. This file cannot protect a release by itself. Anyone who can
+# push a branch can edit it, and its `if:`, `environment:` and `needs:` lines
+# bind only a run of the file unchanged. The protection lives in repository and
+# npm settings that the repository owner must set BEFORE any run, and before
+# any npm trusted publisher is configured for this package:
+#   1. Environment `release`: the company account as the only required
+#      reviewer; deployment branches limited to `main` only; "Allow
+#      administrators to bypass configured protection rules" switched off.
+#   2. A ruleset on `main` that blocks direct pushes (pull request required)
+#      and force pushes.
+#   3. npm trusted publisher for @commertize/cas-verify: this repository,
+#      workflow `publish.yml`, environment `release`. npm has no branch field,
+#      and with the environment left blank it accepts a run from any branch.
+# Settings 1 and 2 hold only against accounts without admin on this
+# repository, because an admin can change them. Until all three are set, the
+# approval and main-only limits described here do not exist.
+#
+# The `preconditions` job reads settings 1 and 2 (GET only, read-only
+# permissions) and fails the run, so the job that names `release` never
+# starts, unless: the environment has exactly one required reviewer and it is a
+# user; its deployment branches are exactly `main`; and the rules on main block
+# force pushes and direct pushes. It cannot read which user the reviewer is,
+# the admin-bypass switch, ruleset bypass actors or npm's settings: those stay
+# owner checks.
 #
 # No registry secret is stored: npm trusted publishing (OIDC). npm can only
 # configure a trusted publisher on a package that already exists, so the
@@ -36,8 +60,43 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  preconditions:
+    name: release preconditions
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+
+      # GET only. A missing environment is a 404, which fails this step.
+      - name: Read release settings
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/release-settings"
+          mkdir -p "$d"
+          gh api "repos/$GITHUB_REPOSITORY/environments/release" > "$d/environment.json"
+          gh api "repos/$GITHUB_REPOSITORY/environments/release/deployment-branch-policies?per_page=100" > "$d/branch-policies.json"
+          gh api "repos/$GITHUB_REPOSITORY/rules/branches/main?per_page=100" > "$d/rules.json"
+
+      - name: Settings match the preconditions
+        run: node scripts/check-release-preconditions.mjs "$RUNNER_TEMP/release-settings"
+
   publish:
     name: publish
+    needs: preconditions
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 15

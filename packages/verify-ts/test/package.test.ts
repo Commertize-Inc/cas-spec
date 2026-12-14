@@ -274,11 +274,71 @@ test("publish workflow: manual trigger only", () => {
 	assert.equal(workflow.split("\n").filter((l) => /^on\b|^"on"|^'on'/.test(l)).length, 1, "one `on` key");
 });
 
+// Jobs under `jobs:`, as name -> the job's lines (raw text, no YAML dependency).
+function jobs(text: string): Map<string, string> {
+	const lines = text.split("\n");
+	const start = lines.indexOf("jobs:");
+	assert.notEqual(start, -1, "workflow has a `jobs:` line");
+	const out = new Map<string, string[]>();
+	let cur: string[] | undefined;
+	for (const line of lines.slice(start + 1)) {
+		if (/^\S/.test(line)) break;
+		const m = /^ {2}([A-Za-z0-9_-]+):\s*$/.exec(line);
+		if (m) out.set(m[1]!, (cur = []));
+		else if (line.trim() !== "") {
+			assert.ok(cur, `line before the first job: ${line}`);
+			cur.push(line);
+		}
+	}
+	return new Map([...out].map(([k, v]) => [k, v.join("\n")]));
+}
+// Lines matching re, comment lines left out (the header and step comments may name the command).
+const count = (text: string, re: RegExp) => text.split("\n").filter((l) => !/^\s*#/.test(l) && re.test(l)).length;
+
 test("publish workflow: main only, release environment, provenance, public access", () => {
-	assert.match(workflow, /^ {4}if: github\.ref == 'refs\/heads\/main'$/m);
-	assert.match(workflow, /^ {4}environment: release$/m);
-	assert.match(workflow, /npm publish --workspace @commertize\/cas-verify --provenance --access public --tag "\$DIST_TAG"/);
+	const publish = jobs(workflow).get("publish") ?? "";
+	assert.match(publish, /^ {4}if: github\.ref == 'refs\/heads\/main'$/m);
+	assert.match(publish, /^ {4}environment: release$/m);
+	assert.match(publish, /npm publish --workspace @commertize\/cas-verify --provenance --access public --tag "\$DIST_TAG"/);
 	assert.match(workflow, /^permissions:\n {2}contents: read$/m);
+});
+
+test("publish workflow: exactly one publishing path (one OIDC grant, one npm publish, both in the gated job)", () => {
+	const j = jobs(workflow);
+	assert.deepEqual([...j.keys()], ["preconditions", "publish"]);
+	const idGrant = new RegExp(`^\\s*id-${W}:`);
+	assert.equal(count(workflow, idGrant), 1, "one OIDC permission line in the file");
+	assert.equal(count(workflow, /\bnpm\b.*\bpublish\b|\bpublish\b.*--provenance/), 1, "one npm publish in the file");
+	assert.equal(count(workflow, /--provenance/), 1);
+	const publish = j.get("publish")!;
+	assert.equal(count(publish, new RegExp(`^ {6}id-${W}: write$`)), 1, "the grant sits in the publish job's permissions");
+	assert.equal(count(publish, /^ {8}run: npm publish /), 1);
+	assert.match(publish, /^ {4}needs: preconditions$/m);
+	// Job-level permissions replace the top level: the publish job lists exactly these two.
+	assert.match(publish, new RegExp(`^ {4}permissions:\\n {6}contents: read\\n {6}id-${W}: write\\n {4}steps:$`, "m"));
+	const pre = j.get("preconditions")!;
+	assert.doesNotMatch(pre, idGrant);
+	assert.doesNotMatch(pre, /publish|environment:/);
+	assert.match(pre, /^ {4}if: github\.ref == 'refs\/heads\/main'$/m);
+	assert.match(pre, /^ {4}permissions:\n {6}contents: read\n {6}actions: read\n {4}steps:$/m);
+});
+
+test("publish workflow: the preconditions job reads settings only (GET), and fails the run before publish", () => {
+	const pre = jobs(workflow).get("preconditions")!;
+	const apiCalls = pre.split("\n").filter((l) => /\bgh\b/.test(l));
+	assert.equal(apiCalls.length, 3, apiCalls.join("\n"));
+	for (const l of apiCalls) {
+		assert.match(l, /^ {10}gh api "repos\/\$GITHUB_REPOSITORY\/(environments\/release|environments\/release\/deployment-branch-policies\?per_page=100|rules\/branches\/main\?per_page=100)" > "\$d\/[a-z-]+\.json"$/, l);
+		assert.doesNotMatch(l, /--method|-X|-f |-F |--field|--input/);
+	}
+	assert.match(pre, /set -euo pipefail/);
+	assert.match(pre, /run: node scripts\/check-release-preconditions\.mjs "\$RUNNER_TEMP\/release-settings"$/m);
+});
+
+test("publish workflow: every action is pinned by full commit SHA", () => {
+	const uses = workflow.split("\n").filter((l) => /^\s*(- )?uses:/.test(l));
+	assert.ok(uses.length >= 4);
+	for (const l of uses) assert.match(l, /uses: [\w.-]+\/[\w.-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$/, l);
 });
 
 test("publish workflow: the typed version must equal package.json before publishing", () => {
@@ -289,6 +349,10 @@ test("publish workflow: the typed version must equal package.json before publish
 
 test("publish workflow: inputs reach shell steps only through env, never interpolated into run", () => {
 	const exprLines = workflow.split("\n").filter((l) => l.includes("${{"));
-	for (const l of exprLines) assert.match(l, /^ +[A-Z_]+: \$\{\{ inputs\.[a-z_]+ \}\}$/, l);
-	assert.ok(exprLines.length >= 2);
+	// The one other expression: the read-only GITHUB_TOKEN for the preconditions job's API reads.
+	const ghLine = "          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}";
+	assert.equal(exprLines.filter((l) => l === ghLine).length, 1);
+	assert.ok((jobs(workflow).get("preconditions") ?? "").split("\n").includes(ghLine), "only in the preconditions job");
+	for (const l of exprLines.filter((l) => l !== ghLine)) assert.match(l, /^ +[A-Z_]+: \$\{\{ inputs\.[a-z_]+ \}\}$/, l);
+	assert.equal(exprLines.length, 3);
 });

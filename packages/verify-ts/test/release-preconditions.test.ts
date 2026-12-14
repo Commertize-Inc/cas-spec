@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Commertize, Inc.
+// scripts/check-release-preconditions.mjs: the read-only check the publish workflow runs before the
+// job that names the `release` environment. Fixtures are API response shapes (GitHub REST, 2022-11-28).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+type Settings = { environment: unknown; branchPolicies: unknown; rules: unknown };
+const scriptUrl = new URL("../../../scripts/check-release-preconditions.mjs", import.meta.url);
+const { checkReleasePreconditions, SETTINGS_FILES } = (await import(scriptUrl.href)) as {
+	checkReleasePreconditions: (s: Settings) => string[];
+	SETTINGS_FILES: Readonly<Record<keyof Settings, string>>;
+};
+
+function good() {
+	return {
+		environment: {
+			id: 1,
+			name: "release",
+			protection_rules: [
+				{ id: 2, node_id: "x", type: "required_reviewers", prevent_self_review: false, reviewers: [{ type: "User", reviewer: { login: "owner-account", id: 3 } }] },
+			],
+			deployment_branch_policy: { protected_branches: false, custom_branch_policies: true },
+		},
+		branchPolicies: { total_count: 1, branch_policies: [{ id: 4, node_id: "y", name: "main", type: "branch" }] },
+		rules: [
+			{ type: "non_fast_forward", ruleset_source_type: "Repository", ruleset_source: "o/r", ruleset_id: 5 },
+			{ type: "pull_request", ruleset_source_type: "Repository", ruleset_source: "o/r", ruleset_id: 5, parameters: {} },
+		],
+	};
+}
+type Good = ReturnType<typeof good>;
+const check = (edit: (s: Good) => void) => {
+	const s = good();
+	edit(s);
+	return checkReleasePreconditions(s);
+};
+
+test("preconditions: the full set passes", () => {
+	assert.deepEqual(checkReleasePreconditions(good()), []);
+});
+
+test("preconditions: `update` instead of `pull_request` also blocks direct pushes", () => {
+	assert.deepEqual(check((s) => (s.rules[1]!.type = "update")), []);
+});
+
+test("preconditions: an environment by another name is refused", () => {
+	assert.match(check((s) => (s.environment.name = "Release")).join("\n"), /environment is named "Release"/);
+});
+
+test("preconditions: no required reviewer (the auto-created, unprotected environment) is refused", () => {
+	assert.match(check((s) => (s.environment.protection_rules = [])).join("\n"), /exactly one required-reviewers rule \(found 0\)/);
+	const waitOnly = check((s) => (s.environment.protection_rules = [{ id: 9, node_id: "z", type: "wait_timer", wait_timer: 5 } as never]));
+	assert.match(waitOnly.join("\n"), /found 0/);
+});
+
+test("preconditions: more than one reviewer, or a team, is refused", () => {
+	const two = check((s) => s.environment.protection_rules[0]!.reviewers.push({ type: "User", reviewer: { login: "second", id: 7 } }));
+	assert.match(two.join("\n"), /exactly one reviewer \(found 2\)/);
+	const team = check((s) => (s.environment.protection_rules[0]!.reviewers[0]!.type = "Team"));
+	assert.match(team.join("\n"), /reviewer is a Team, not a User/);
+	const none = check((s) => (s.environment.protection_rules[0]!.reviewers = []));
+	assert.match(none.join("\n"), /exactly one reviewer \(found 0\)/);
+});
+
+test("preconditions: deployment branches not limited to a custom list are refused", () => {
+	assert.match(check((s) => (s.environment.deployment_branch_policy = null as never)).join("\n"), /deployment branches are not limited/);
+	assert.match(
+		check((s) => (s.environment.deployment_branch_policy = { protected_branches: true, custom_branch_policies: false })).join("\n"),
+		/deployment branches are not limited/,
+	);
+});
+
+test("preconditions: a branch list other than exactly `main` is refused", () => {
+	assert.match(check((s) => (s.branchPolicies.branch_policies[0]!.name = "*")).join("\n"), /exactly one deployment branch, `main`/);
+	assert.match(check((s) => (s.branchPolicies.branch_policies[0]!.name = "main*")).join("\n"), /`main`/);
+	assert.match(check((s) => (s.branchPolicies.branch_policies[0]!.type = "tag")).join("\n"), /`main`/);
+	const two = check((s) => {
+		s.branchPolicies.branch_policies.push({ id: 8, node_id: "w", name: "dev", type: "branch" });
+		s.branchPolicies.total_count = 2;
+	});
+	assert.match(two.join("\n"), /`main`/);
+	// A count that disagrees with the list (a truncated page) is refused, not trusted.
+	assert.match(check((s) => (s.branchPolicies.total_count = 2)).join("\n"), /`main`/);
+});
+
+test("preconditions: main without a force-push rule, or without a direct-push rule, is refused", () => {
+	assert.match(check((s) => s.rules.shift()).join("\n"), /force pushes \(non_fast_forward\)/);
+	assert.match(check((s) => s.rules.pop()).join("\n"), /direct pushes \(pull_request or update\)/);
+	assert.equal(check((s) => (s.rules = [])).length, 2);
+});
+
+test("preconditions: a full page of rules (100) is refused as possibly truncated", () => {
+	const r = check((s) => {
+		while (s.rules.length < 100) s.rules.push({ type: "deletion" } as never);
+	});
+	assert.match(r.join("\n"), /100 rules/);
+});
+
+test("preconditions: unexpected shapes fail closed, never throw and never pass", () => {
+	for (const bad of [null, undefined, 7, "x", [], {}]) {
+		const r = checkReleasePreconditions({ environment: bad, branchPolicies: bad, rules: bad });
+		assert.ok(r.length >= 3, JSON.stringify(bad));
+	}
+	assert.ok(check((s) => ((s.environment as { protection_rules: unknown }).protection_rules = "x")).length > 0);
+	assert.ok(check((s) => ((s.branchPolicies as { branch_policies: unknown }).branch_policies = {})).length > 0);
+	assert.ok(check((s) => ((s.rules as unknown[])[0] = null)).length > 0);
+});
+
+function run(files: Partial<Record<keyof Settings, string>>) {
+	const dir = mkdtempSync(join(tmpdir(), "cas-release-"));
+	for (const [k, body] of Object.entries(files)) writeFileSync(join(dir, SETTINGS_FILES[k as keyof Settings]), body);
+	const r = spawnSync(process.execPath, [fileURLToPath(scriptUrl), dir], { encoding: "utf8", timeout: 30000 });
+	return { status: r.status, stdout: r.stdout, stderr: r.stderr };
+}
+const asFiles = (s: Settings) => ({
+	environment: JSON.stringify(s.environment),
+	branchPolicies: JSON.stringify(s.branchPolicies),
+	rules: JSON.stringify(s.rules),
+});
+
+test("preconditions (run): the full set exits 0 with one ok line", () => {
+	const r = run(asFiles(good()));
+	assert.equal(r.status, 0, r.stderr);
+	assert.equal(r.stdout, "check-release-preconditions: ok\n");
+});
+
+test("preconditions (run): a failed check exits 1 and names the problem", () => {
+	const s = good();
+	s.environment.protection_rules = [];
+	const r = run(asFiles(s));
+	assert.equal(r.status, 1);
+	assert.match(r.stderr, /required-reviewers/);
+	assert.doesNotMatch(r.stdout + r.stderr, /: ok/);
+});
+
+test("preconditions (run): a missing or unreadable settings file exits 1", () => {
+	const { rules: _rules, ...noRules } = asFiles(good());
+	const missing = run(noRules);
+	assert.equal(missing.status, 1);
+	assert.match(missing.stderr, /rules\.json/);
+	const garbled = run({ ...asFiles(good()), rules: "{not json" });
+	assert.equal(garbled.status, 1);
+	const noArg = spawnSync(process.execPath, [fileURLToPath(scriptUrl)], { encoding: "utf8", timeout: 30000 });
+	assert.equal(noArg.status, 1);
+	assert.match(noArg.stderr, /usage/);
+});
