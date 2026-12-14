@@ -30,7 +30,19 @@ function good() {
 		branchPolicies: { total_count: 1, branch_policies: [{ id: 4, node_id: "y", name: "main", type: "branch" }] },
 		rules: [
 			{ type: "non_fast_forward", ruleset_source_type: "Repository", ruleset_source: "o/r", ruleset_id: 5 },
-			{ type: "pull_request", ruleset_source_type: "Repository", ruleset_source: "o/r", ruleset_id: 5, parameters: {} },
+			{
+				type: "pull_request",
+				ruleset_source_type: "Repository",
+				ruleset_source: "o/r",
+				ruleset_id: 5,
+				parameters: {
+					required_approving_review_count: 1,
+					dismiss_stale_reviews_on_push: true,
+					require_code_owner_review: false,
+					require_last_push_approval: true,
+					required_review_thread_resolution: false,
+				} as Record<string, unknown>,
+			},
 		],
 	};
 }
@@ -130,6 +142,40 @@ test("preconditions: main without a force-push rule, or without a direct-push ru
 	assert.match(check((s) => s.rules.shift()).join("\n"), /force pushes \(non_fast_forward\)/);
 	assert.match(check((s) => s.rules.pop()).join("\n"), /direct pushes \(pull_request or update\)/);
 	assert.equal(check((s) => (s.rules = [])).length, 2);
+});
+
+const ZERO_APPROVALS = "rules on main: the pull_request rule needs no approving review (required_approving_review_count must be 1 or more)";
+const prParams = (s: Good) => (s.rules[1] as { parameters: unknown }).parameters as Record<string, unknown>;
+
+test("preconditions: a pull_request rule that needs no approving review is refused", () => {
+	assert.deepEqual(check((s) => (prParams(s).required_approving_review_count = 0)), [ZERO_APPROVALS]);
+	for (const bad of [undefined, null, "1", 1.5, -1, 2 ** 53, true]) {
+		assert.deepEqual(check((s) => (prParams(s).required_approving_review_count = bad)), [ZERO_APPROVALS], String(bad));
+	}
+	assert.deepEqual(check((s) => delete (s.rules[1] as { parameters?: unknown }).parameters), [ZERO_APPROVALS]);
+	assert.deepEqual(check((s) => ((s.rules[1] as { parameters: unknown }).parameters = null)), [ZERO_APPROVALS]);
+	assert.deepEqual(check((s) => ((s.rules[1] as { parameters: unknown }).parameters = [1])), [ZERO_APPROVALS]);
+	assert.deepEqual(check((s) => (prParams(s).required_approving_review_count = 2)), []);
+});
+
+test("preconditions: with two pull_request rules, one that needs an approving review is enough", () => {
+	const r = check((s) => {
+		s.rules.push({ ...s.rules[1]!, ruleset_id: 6, parameters: { required_approving_review_count: 0 } });
+	});
+	assert.deepEqual(r, []);
+	const both0 = check((s) => {
+		prParams(s).required_approving_review_count = 0;
+		s.rules.push({ ...s.rules[1]!, ruleset_id: 6, parameters: { required_approving_review_count: 0 } });
+	});
+	assert.deepEqual(both0, [ZERO_APPROVALS]);
+});
+
+test("preconditions: an `update` rule blocks direct pushes even beside a zero-approval pull_request rule", () => {
+	const r = check((s) => {
+		prParams(s).required_approving_review_count = 0;
+		s.rules.push({ type: "update", ruleset_source_type: "Repository", ruleset_source: "o/r", ruleset_id: 5 } as never);
+	});
+	assert.deepEqual(r, []);
 });
 
 test("preconditions: a full page of rules (100) is refused as possibly truncated", () => {

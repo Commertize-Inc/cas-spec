@@ -12,7 +12,7 @@
 // one user, and that user is not the automation account that commits to this repository (matched by
 // numeric user id, which survives a rename); its deployment branches are a custom list that is exactly
 // the branch `main`; and the rules in force on main block force pushes (non_fast_forward) and direct
-// pushes (pull_request or update).
+// pushes (update, or a pull_request rule whose required_approving_review_count is 1 or more).
 // What it does not check: that the reviewer is the repository owner's own account (the API returns
 // the reviewer's login and id, but no account is pinned here, so that stays a check by hand). What it
 // cannot see: the environment's admin-bypass switch (not in the REST API), ruleset bypass actors, and
@@ -36,6 +36,7 @@ export const SETTINGS_FILES = Object.freeze({
 export const AUTOMATION_ACCOUNT_ID = 282965967;
 
 const isObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+const isCount = (v) => Number.isSafeInteger(v) && v >= 1;
 
 /** Problems with the release settings, one line each. An empty list means every checked precondition holds. */
 export function checkReleasePreconditions({ environment, branchPolicies, rules }) {
@@ -85,6 +86,11 @@ export function checkReleasePreconditions({ environment, branchPolicies, rules }
 		if (rules.some((r) => !isObj(r))) problems.push("rules on main: an entry is not an object");
 		if (!types.has("non_fast_forward")) problems.push("rules on main: nothing blocks force pushes (non_fast_forward)");
 		if (!types.has("pull_request") && !types.has("update")) problems.push("rules on main: nothing blocks direct pushes (pull_request or update)");
+		else if (!types.has("update")) {
+			// A pull_request rule that needs zero approvals lets an account merge its own pull request.
+			const approving = rules.filter((r) => isObj(r) && r.type === "pull_request" && isObj(r.parameters) && isCount(r.parameters.required_approving_review_count));
+			if (approving.length === 0) problems.push("rules on main: the pull_request rule needs no approving review (required_approving_review_count must be 1 or more)");
+		}
 	}
 	return problems;
 }

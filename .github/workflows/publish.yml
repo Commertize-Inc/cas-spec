@@ -13,8 +13,8 @@
 #      required reviewer (never the automation account that commits here);
 #      deployment branches limited to `main` only; "Allow administrators to
 #      bypass configured protection rules" switched off.
-#   2. A ruleset on `main` that blocks direct pushes (pull request required)
-#      and force pushes.
+#   2. A ruleset on `main` that blocks force pushes and direct pushes: a pull
+#      request required, with at least one approving review.
 #   3. npm trusted publisher for @commertize/cas-verify: this repository,
 #      workflow `publish.yml`, environment `release`. npm has no branch field,
 #      and with the environment left blank it accepts a run from any branch.
@@ -27,7 +27,8 @@
 # starts, unless: the environment has exactly one required reviewer, it is a
 # user, and it is not the automation account (matched by numeric user id); its
 # deployment branches are exactly `main`; and the rules on main block force
-# pushes and direct pushes. It does not check that the reviewer is the
+# pushes and direct pushes (a pull request rule must need at least one
+# approving review). It does not check that the reviewer is the
 # repository owner's own account: that is checked by hand. It cannot see the
 # admin-bypass switch, ruleset bypass actors or npm's settings: those stay
 # owner checks.
