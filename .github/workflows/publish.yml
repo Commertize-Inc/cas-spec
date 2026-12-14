@@ -1,0 +1,93 @@
+# Publishes @commertize/cas-verify to npm with provenance.
+#
+# Manual trigger only (workflow_dispatch): nothing publishes on a push, a tag,
+# a release or a pull request. The run must start from main, the version typed
+# in must equal packages/verify-ts/package.json, and the job runs in the
+# `release` environment, which requires the maintainer's approval.
+#
+# No registry secret is stored: npm trusted publishing (OIDC). npm can only
+# configure a trusted publisher on a package that already exists, so the
+# first version is published by hand by the maintainer with 2FA (without
+# provenance). This workflow publishes the versions after it.
+# Actions pinned by full commit SHA (same pins as ci.yml).
+name: publish
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to publish. Must equal the version in packages/verify-ts/package.json."
+        required: true
+        type: string
+      dist_tag:
+        description: "npm dist-tag for this version."
+        required: true
+        type: choice
+        options:
+          - next
+          - latest
+        default: next
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-cas-verify
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: publish
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Node 24 ships npm 11; trusted publishing needs npm 11.5.1 or later.
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Version typed in equals package.json
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          v="$(node -p "require('./packages/verify-ts/package.json').version")"
+          echo "input=$INPUT_VERSION package=$v"
+          test "$INPUT_VERSION" = "$v"
+
+      - name: npm is new enough for trusted publishing
+        run: |
+          npm --version
+          node -e 'const [a,b,c]=process.argv[1].split(".").map(Number); process.exit(a>11||(a===11&&(b>5||(b===5&&c>=1)))?0:1)' "$(npm --version)"
+
+      - name: Install (frozen lockfile)
+        run: npm ci --ignore-scripts
+
+      - name: Wording guard
+        run: node scripts/check-wording.mjs
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Test
+        run: npm test
+
+      - name: Vectors unchanged
+        run: node --experimental-strip-types packages/verify-ts/test/generate-vectors.ts --check
+
+      # npm publish runs the package's prepack: build, copy LICENSE and NOTICE, check dist.
+      - name: Publish with provenance
+        env:
+          DIST_TAG: ${{ inputs.dist_tag }}
+        run: npm publish --workspace @commertize/cas-verify --provenance --access public --tag "$DIST_TAG"

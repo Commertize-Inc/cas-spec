@@ -1,5 +1,8 @@
 node_modules/
 dist/
 *.tgz
+# Copied from the repository root at pack time (packages/verify-ts/scripts/prepack.mjs).
+/packages/verify-ts/LICENSE
+/packages/verify-ts/NOTICE
 .env
 .env.*

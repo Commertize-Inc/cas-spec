@@ -38,10 +38,12 @@ const PHRASES = [
 ];
 const SPEC_TERMS = /\b(fees?|pric(e|es|ing)|payouts?|royalt(y|ies)|stak(e|ing)|rewards?|points|yields?|returns|accredit(ed|ation)|rankings?|ratings?|scores?|apy|apr)\b/i;
 
-// Exact lines allowed to name a banned phrase because they ban it (badge rule).
+// Exact lines allowed to name a banned phrase because they ban it (badge rule), or because the word is
+// a fixed GitHub Actions key, not the concept (the OIDC permission npm provenance needs).
 // The whole line must match byte for byte; any edit to it re-arms the guard.
 const EXEMPT_LINES = new Map([
 	["conformance/README.md", new Set(["- The badge text MUST read 'CAS-1 Conformant (verifier) · cas-1.0-verifier' or the issuer equivalent, and MUST NOT include 'certified', 'approved', 'verified by Commertize' or the Commertize logo."])],
+	[".github/workflows/publish.yml", new Set(["      id-token: write"])],
 ]);
 
 const files = [];
