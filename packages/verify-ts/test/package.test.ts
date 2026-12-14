@@ -4,9 +4,11 @@
 // (licence files copied in, dist checked against src) and the manual-only publish workflow.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 type Prepack = {
 	LEGAL_FILES: readonly string[];
@@ -21,6 +23,7 @@ const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as {
 	name: string;
 	description: string;
 	files: string[];
+	exports: Record<string, Record<string, string>>;
 	publishConfig?: Record<string, unknown>;
 	scripts: Record<string, string>;
 };
@@ -39,6 +42,18 @@ test("package: name, public access, and no provenance flag that would break a ha
 test("package: files ships the build, the README and both licence files, nothing else", () => {
 	assert.deepEqual([...pkg.files].sort(), ["LICENSE", "NOTICE", "README.md", "dist"]);
 	assert.deepEqual([...LEGAL_FILES].sort(), ["LICENSE", "NOTICE"]);
+});
+
+test("package: every export target ships in the tarball (no condition points at a file npm leaves out)", () => {
+	// Node does not fall back to the next condition when a matched target is missing, so a target
+	// outside `files` breaks every consumer that sets that condition.
+	assert.deepEqual(Object.keys(pkg.exports), ["."]);
+	const targets = Object.entries(pkg.exports["."]!);
+	assert.deepEqual(targets.map(([k]) => k), ["types", "default"]);
+	for (const [cond, target] of targets) {
+		assert.match(target, /^\.\/dist\/[a-z0-9-]+\.(js|d\.ts)$/, `${cond} -> ${target}`);
+	}
+	assert.ok(pkg.files.includes("dist"));
 });
 
 test("package: prepack builds, then copies the licence files and checks dist", () => {
@@ -126,6 +141,117 @@ test("checkDist: a sub-folder in src or dist is refused, not skipped", () => {
 	const { srcDir, distDir } = distFixture(["index.ts"], ["index.js", "index.d.ts"]);
 	mkdirSync(join(distDir, "sub"));
 	assert.deepEqual(checkDist(srcDir, distDir), ["dist/sub is a folder"]);
+});
+
+// prepack's main block, run as `npm pack` runs it: a copy of the script in a fixture package laid out
+// like the repository (LICENSE and NOTICE at the root, the package under packages/verify-ts).
+const prepackFile = fileURLToPath(new URL("../scripts/prepack.mjs", import.meta.url));
+function prepackRun(opts: { dist: string[]; legal?: boolean }) {
+	const root = mkdtempSync(join(tmpdir(), "cas-prepack-run-"));
+	const pkgDir = join(root, "packages", "verify-ts");
+	for (const d of ["scripts", "src", "dist"]) mkdirSync(join(pkgDir, d), { recursive: true });
+	copyFileSync(prepackFile, join(pkgDir, "scripts", "prepack.mjs"));
+	if (opts.legal !== false) {
+		writeFileSync(join(root, "LICENSE"), "Apache License\n");
+		writeFileSync(join(root, "NOTICE"), "Example NOTICE\n");
+	}
+	writeFileSync(join(pkgDir, "src", "index.ts"), "");
+	for (const f of opts.dist) writeFileSync(join(pkgDir, "dist", f), "");
+	const r = spawnSync(process.execPath, [join(pkgDir, "scripts", "prepack.mjs")], { cwd: pkgDir, encoding: "utf8", timeout: 30000 });
+	return { status: r.status, stdout: r.stdout, stderr: r.stderr, pkgDir };
+}
+
+test("prepack (run): a matching dist exits 0 and writes nothing to stdout (npm pack --json stays JSON)", () => {
+	const r = prepackRun({ dist: ["index.js", "index.d.ts"] });
+	assert.equal(r.status, 0, r.stderr);
+	assert.equal(r.stdout, "");
+	assert.match(r.stderr, /^prepack: ok \(LICENSE, NOTICE copied; dist matches src\)\n$/);
+	assert.equal(existsSync(join(r.pkgDir, "LICENSE")), true);
+});
+
+test("prepack (run): a stale extra dist file exits non-zero and never prints ok", () => {
+	const r = prepackRun({ dist: ["index.js", "index.d.ts", "old.js"] });
+	assert.equal(r.status, 1);
+	assert.match(r.stderr, /dist\/old\.js has no source in src/);
+	assert.match(r.stderr, /dist does not match src \(1 problem\(s\)\)/);
+	assert.doesNotMatch(r.stdout + r.stderr, /prepack: ok/);
+});
+
+test("prepack (run): a missing dist output exits non-zero", () => {
+	const r = prepackRun({ dist: ["index.js"] });
+	assert.equal(r.status, 1);
+	assert.match(r.stderr, /dist\/index\.d\.ts missing/);
+	assert.doesNotMatch(r.stdout + r.stderr, /prepack: ok/);
+});
+
+test("prepack (run): a missing LICENSE at the repository root exits non-zero before the dist check", () => {
+	const r = prepackRun({ dist: ["index.js", "index.d.ts"], legal: false });
+	assert.equal(r.status, 1);
+	assert.match(r.stderr, /prepack: LICENSE not found/);
+	assert.doesNotMatch(r.stdout + r.stderr, /prepack: ok|dist does not match/);
+});
+
+// The wording guard's exemption for the OIDC permission line: one exact line, in one file, nothing else.
+const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
+const wordingFile = join(repoRoot, "scripts", "check-wording.mjs");
+// This file is itself scanned by the guard, so the banned word is assembled, never written out.
+const W = ["t", "o", "k", "e", "n"].join("");
+const EXEMPT_ID_LINE = `      id-${W}: write`;
+function wordingRun(tree: Record<string, string>) {
+	const root = mkdtempSync(join(tmpdir(), "cas-wording-"));
+	mkdirSync(join(root, "scripts"));
+	copyFileSync(wordingFile, join(root, "scripts", "check-wording.mjs"));
+	for (const [rel, body] of Object.entries(tree)) {
+		mkdirSync(dirname(join(root, rel)), { recursive: true });
+		writeFileSync(join(root, rel), body);
+	}
+	const r = spawnSync(process.execPath, [join(root, "scripts", "check-wording.mjs")], { cwd: root, encoding: "utf8", timeout: 30000 });
+	return { status: r.status, out: r.stdout + r.stderr };
+}
+const wf = (...lines: string[]) => ["jobs:", "  publish:", "    permissions:", ...lines, ""].join("\n");
+
+test("check-wording (run): the exact exempt line in publish.yml passes", () => {
+	const r = wordingRun({ ".github/workflows/publish.yml": wf(EXEMPT_ID_LINE) });
+	assert.equal(r.status, 0, r.out);
+	assert.match(r.out, /check-wording: ok \(1 files\)/);
+});
+
+test("check-wording (run): another line in publish.yml naming the banned word is red (the exemption is per line, not per file)", () => {
+	const r = wordingRun({ ".github/workflows/publish.yml": wf(EXEMPT_ID_LINE, `      # npm ${W}`) });
+	assert.equal(r.status, 1, r.out);
+	assert.match(r.out, /\.github\/workflows\/publish\.yml:5: phrase/);
+	assert.doesNotMatch(r.out, /publish\.yml:4:/);
+});
+
+test("check-wording (run): the exempt line with any byte changed is red", () => {
+	for (const line of [`${EXEMPT_ID_LINE} # ${W}s`,`${EXEMPT_ID_LINE} `, `\t${EXEMPT_ID_LINE.trim()}`, `${EXEMPT_ID_LINE}\r`]) {
+		const r = wordingRun({ ".github/workflows/publish.yml": wf(line) });
+		assert.equal(r.status, 1, JSON.stringify(line));
+	}
+});
+
+test("check-wording (run): the exempt line in any other file is red", () => {
+	for (const rel of [".github/workflows/ci.yml", ".github/workflows/publish.yaml", "packages/verify-ts/.github/workflows/publish.yml", "publish.yml"]) {
+		const r = wordingRun({ [rel]: wf(EXEMPT_ID_LINE) });
+		assert.equal(r.status, 1, rel);
+	}
+});
+
+test("check-wording: the exemption table is exactly two lines in two files", () => {
+	const src = readFileSync(wordingFile, "utf8");
+	const start = src.indexOf("const EXEMPT_LINES = new Map([");
+	const end = src.indexOf("]);", start);
+	assert.ok(start > 0 && end > start, "EXEMPT_LINES table found");
+	const body = src.slice(start, end + 3).split("\n");
+	assert.equal(body.length, 4, body.join("\n"));
+	// The badge-rule entry: one line, and it is a real line of conformance/README.md.
+	const badge = /^\t\["conformance\/README\.md", new Set\(\["([^"]+)"\]\)\],$/.exec(body[1]!);
+	assert.ok(badge, body[1]);
+	assert.ok(readFileSync(join(repoRoot, "conformance", "README.md"), "utf8").split("\n").includes(badge[1]!), "badge line exists");
+	assert.equal(body[2], `\t[".github/workflows/publish.yml", new Set(["${EXEMPT_ID_LINE}"])],`);
+	// Only one read of the table, and it is an exact per-file, per-line lookup.
+	assert.equal(src.split("EXEMPT_LINES").length, 3, "declared once, read once");
+	assert.match(src, /^\t\tif \(EXEMPT_LINES\.get\(rel\)\?\.has\(line\)\) return;$/m);
 });
 
 // Top-level keys under `on:`, read from the raw text (no YAML dependency). Fails closed: the trigger

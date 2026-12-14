@@ -23,7 +23,7 @@ Offline mode: pass `snapshot` instead of `provider` (shape in spec section 6.4).
 ## From a clone
 
 ```bash
-node --experimental-strip-types --conditions=source your-script.ts
+node --experimental-strip-types your-script.ts
 ```
 
 with `import { verify } from "./packages/verify-ts/src/index.ts"`.

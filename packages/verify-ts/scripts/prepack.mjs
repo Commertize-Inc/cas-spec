@@ -74,5 +74,6 @@ if (isMain) {
 		console.error(`prepack: dist does not match src (${problems.length} problem(s)); remove dist and pack again`);
 		process.exit(1);
 	}
-	console.log(`prepack: ok (${LEGAL_FILES.join(", ")} copied; dist matches src)`);
+	// stderr, not stdout: `npm pack --json` and `npm publish --json` print their JSON on stdout.
+	console.error(`prepack: ok (${LEGAL_FILES.join(", ")} copied; dist matches src)`);
 }
