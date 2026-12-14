@@ -74,6 +74,21 @@ test("preconditions: deployment branches not limited to a custom list are refuse
 		check((s) => (s.environment.deployment_branch_policy = { protected_branches: true, custom_branch_policies: false })).join("\n"),
 		/deployment branches are not limited/,
 	);
+	// Both switches on is not "custom list only": each switch is checked on its own.
+	assert.match(
+		check((s) => (s.environment.deployment_branch_policy = { protected_branches: true, custom_branch_policies: true })).join("\n"),
+		/deployment branches are not limited/,
+	);
+});
+
+test("preconditions: two required-reviewers rules are refused, even with one user each", () => {
+	const r = check((s) => s.environment.protection_rules.push({ ...s.environment.protection_rules[0]!, id: 6 }));
+	assert.match(r.join("\n"), /exactly one required-reviewers rule \(found 2\)/);
+});
+
+test("preconditions: a non-object entry among otherwise good rules is refused", () => {
+	const r = check((s) => (s.rules as unknown[]).push(null));
+	assert.deepEqual(r, ["rules on main: an entry is not an object"]);
 });
 
 test("preconditions: a branch list other than exactly `main` is refused", () => {
