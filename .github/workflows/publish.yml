@@ -9,9 +9,10 @@
 # bind only a run of the file unchanged. The protection lives in repository and
 # npm settings that the repository owner must set BEFORE any run, and before
 # any npm trusted publisher is configured for this package:
-#   1. Environment `release`: the company account as the only required
-#      reviewer; deployment branches limited to `main` only; "Allow
-#      administrators to bypass configured protection rules" switched off.
+#   1. Environment `release`: the repository owner's own account as the only
+#      required reviewer (never the automation account that commits here);
+#      deployment branches limited to `main` only; "Allow administrators to
+#      bypass configured protection rules" switched off.
 #   2. A ruleset on `main` that blocks direct pushes (pull request required)
 #      and force pushes.
 #   3. npm trusted publisher for @commertize/cas-verify: this repository,
@@ -23,10 +24,12 @@
 #
 # The `preconditions` job reads settings 1 and 2 (GET only, read-only
 # permissions) and fails the run, so the job that names `release` never
-# starts, unless: the environment has exactly one required reviewer and it is a
-# user; its deployment branches are exactly `main`; and the rules on main block
-# force pushes and direct pushes. It cannot read which user the reviewer is,
-# the admin-bypass switch, ruleset bypass actors or npm's settings: those stay
+# starts, unless: the environment has exactly one required reviewer, it is a
+# user, and it is not the automation account (matched by numeric user id); its
+# deployment branches are exactly `main`; and the rules on main block force
+# pushes and direct pushes. It does not check that the reviewer is the
+# repository owner's own account: that is checked by hand. It cannot see the
+# admin-bypass switch, ruleset bypass actors or npm's settings: those stay
 # owner checks.
 #
 # No registry secret is stored: npm trusted publishing (OIDC). npm can only

@@ -68,6 +68,28 @@ test("preconditions: more than one reviewer, or a team, is refused", () => {
 	assert.match(none.join("\n"), /exactly one reviewer \(found 0\)/);
 });
 
+// The automation account's GitHub user id, written out here (not imported) so a change to the pinned
+// constant in the script is red.
+const AUTOMATION_ID = 282965967;
+const setReviewer = (s: Good, reviewer: unknown) => ((s.environment.protection_rules[0]!.reviewers[0] as { reviewer: unknown }).reviewer = reviewer);
+
+test("preconditions: the automation account as the reviewer is refused, by id whatever its login", () => {
+	for (const login of ["any-login", "renamed", "owner-account"]) {
+		const r = check((s) => setReviewer(s, { login, id: AUTOMATION_ID }));
+		assert.deepEqual(r, ["environment: the reviewer is the automation account; it would approve its own deployment"], login);
+	}
+	// Neighbouring ids are other accounts.
+	assert.deepEqual(check((s) => setReviewer(s, { login: "x", id: AUTOMATION_ID + 1 })), []);
+	assert.deepEqual(check((s) => setReviewer(s, { login: "x", id: AUTOMATION_ID - 1 })), []);
+});
+
+test("preconditions: a reviewer without a usable numeric id is refused (cannot rule out the automation account)", () => {
+	for (const reviewer of [undefined, null, {}, [], { login: "x" }, { id: String(AUTOMATION_ID) }, { id: 0 }, { id: -1 }, { id: 1.5 }, { id: 2 ** 53 }]) {
+		const r = check((s) => setReviewer(s, reviewer));
+		assert.deepEqual(r, ["environment: the reviewer has no numeric user id; cannot confirm it is not the automation account"], JSON.stringify(reviewer));
+	}
+});
+
 test("preconditions: deployment branches not limited to a custom list are refused", () => {
 	assert.match(check((s) => (s.environment.deployment_branch_policy = null as never)).join("\n"), /deployment branches are not limited/);
 	assert.match(

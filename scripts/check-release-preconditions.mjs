@@ -9,12 +9,16 @@
 //     branch-policies.json  GET repos/{repo}/environments/release/deployment-branch-policies?per_page=100
 //     rules.json            GET repos/{repo}/rules/branches/main?per_page=100
 // Passes only when: the `release` environment has exactly one required-reviewers rule naming exactly
-// one user; its deployment branches are a custom list that is exactly the branch `main`; and the rules
-// in force on main block force pushes (non_fast_forward) and direct pushes (pull_request or update).
-// What it cannot see: which user the reviewer is, the environment's admin-bypass switch (not in the
-// REST API), ruleset bypass actors, and npm's trusted-publisher settings. Those stay owner checks
-// (see the header of .github/workflows/publish.yml). Like any check in a workflow file, it binds only
-// a run of the file as committed on main.
+// one user, and that user is not the automation account that commits to this repository (matched by
+// numeric user id, which survives a rename); its deployment branches are a custom list that is exactly
+// the branch `main`; and the rules in force on main block force pushes (non_fast_forward) and direct
+// pushes (pull_request or update).
+// What it does not check: that the reviewer is the repository owner's own account (the API returns
+// the reviewer's login and id, but no account is pinned here, so that stays a check by hand). What it
+// cannot see: the environment's admin-bypass switch (not in the REST API), ruleset bypass actors, and
+// npm's trusted-publisher settings. Those stay owner checks (see the header of
+// .github/workflows/publish.yml). Like any check in a workflow file, it binds only a run of the file as
+// committed on main.
 // Fails closed: a missing file, unparsable JSON or an unexpected shape is a problem, never a pass.
 import { readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
@@ -25,6 +29,11 @@ export const SETTINGS_FILES = Object.freeze({
 	branchPolicies: "branch-policies.json",
 	rules: "rules.json",
 });
+
+// GitHub user id of the automation account that commits and opens pull requests in this repository
+// (public data: GET users/{login}). It must never be the release reviewer: it would approve its own
+// deployment.
+export const AUTOMATION_ACCOUNT_ID = 282965967;
 
 const isObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -46,6 +55,13 @@ export function checkReleasePreconditions({ environment, branchPolicies, rules }
 			if (reviewers.length !== 1) problems.push(`environment: expected exactly one reviewer (found ${reviewers.length})`);
 			else if (!isObj(reviewers[0]) || reviewers[0].type !== "User") {
 				problems.push(`environment: the reviewer is a ${isObj(reviewers[0]) ? reviewers[0].type : "non-object"}, not a User`);
+			} else {
+				const id = isObj(reviewers[0].reviewer) ? reviewers[0].reviewer.id : undefined;
+				if (!Number.isSafeInteger(id) || id < 1) {
+					problems.push("environment: the reviewer has no numeric user id; cannot confirm it is not the automation account");
+				} else if (id === AUTOMATION_ACCOUNT_ID) {
+					problems.push("environment: the reviewer is the automation account; it would approve its own deployment");
+				}
 			}
 		}
 		const dbp = environment.deployment_branch_policy;
