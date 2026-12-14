@@ -11,7 +11,7 @@ Reference verifier for CAS-1 (Commertize Agent Standard, draft `cas-1.0`). CAS i
 
 | Function | What it does |
 |---|---|
-| `verify(options)` | The full procedure of spec section 6: credential, then mandate, then the mandate's anchor, all at one pinned block |
+| `verify(options)` | Parts of the procedure of spec section 6: credential, then mandate, then the mandate's anchor, all at one pinned block |
 | `verifyCredential(chainId, contract, id, { trustedIssuers, provider \| snapshot, subject?, kind?, blockNumber? })` | One credential, live or from a snapshot |
 | `verifyMandate(typedData, signature, { chainId, contract, agent?, action?, at? })` | Offline mandate checks: type, domain, signer, window, spend cap, scope. Does not read the chain |
 | `allows(mandate, action)` | The scope check alone |
