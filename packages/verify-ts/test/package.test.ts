@@ -335,6 +335,20 @@ test("publish workflow: the preconditions job reads settings only (GET), and fai
 	assert.match(pre, /run: node scripts\/check-release-preconditions\.mjs "\$RUNNER_TEMP\/release-settings"$/m);
 });
 
+test("publish workflow: no preconditions failure can be swallowed (no continue-on-error, no step-level if)", () => {
+	// continue-on-error (job or step) or a step `if:` lets the preconditions job end in success
+	// with the settings wrong, and then publish starts. Key spellings: bare, quoted, any indent.
+	const key = (k: string) => new RegExp(`^\\s*(- )?["']?${k}["']?\\s*:`);
+	assert.equal(count(workflow, key("continue-on-error")), 0, "no continue-on-error anywhere in the file");
+	const pre = jobs(workflow).get("preconditions")!;
+	const ifs = pre.split("\n").filter((l) => !/^\s*#/.test(l) && key("if").test(l));
+	assert.deepEqual(ifs, ["    if: github.ref == 'refs/heads/main'"], "the job's main-only if is the only if in the job");
+	assert.equal(count(pre, /\bcontinue-on-error\b/), 0);
+	// The step list is pinned: the check is the last step, and no step is added around it.
+	const steps = pre.split("\n").filter((l) => /^ {6}- /.test(l));
+	assert.deepEqual(steps, ["      - name: Checkout", "      - name: Setup Node", "      - name: Read release settings", "      - name: Settings match the preconditions"]);
+});
+
 test("publish workflow: every action is pinned by full commit SHA", () => {
 	const uses = workflow.split("\n").filter((l) => /^\s*(- )?uses:/.test(l));
 	assert.ok(uses.length >= 4);
