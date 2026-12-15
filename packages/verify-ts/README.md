@@ -40,7 +40,7 @@ Pack the package from a clone and install the tarball in your project:
 npm ci
 npm pack --workspace @commertize/cas-verify
 cd /path/to/your-project
-npm install /path/to/cas-spec/commertize-cas-verify-0.1.0.tgz
+npm install /path/to/cas-spec/commertize-cas-verify-0.1.1.tgz
 ```
 
 with `import { verify } from "@commertize/cas-verify"`.
