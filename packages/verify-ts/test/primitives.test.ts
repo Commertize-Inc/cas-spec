@@ -7,7 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createECDH, createPublicKey, createHash, verify as nodeVerify } from "node:crypto";
 import { keccak256 } from "../src/keccak.ts";
-import { bytesToHex, hexToBytes, isAddress, toChecksumAddress, utf8, bigToBytes32, bytesToBig } from "../src/hex.ts";
+import { bytesToHex, hexToBytes, isAddress, toChecksumAddress, utf8, bigToBytes32, bytesToBig, concat } from "../src/hex.ts";
 import { domainSeparator, encodeType, hashStruct, typedDataDigest, type TypedData } from "../src/eip712.ts";
 import { addressOf, G, mul, recoverAddress } from "../src/secp256k1.ts";
 import { SELECTORS } from "../src/credential.ts";
@@ -134,6 +134,34 @@ test("encodeType sorts dependencies by name; hashStruct refuses unknown and miss
 	hashStruct(types, "Top", msg);
 	assert.throws(() => hashStruct(types, "Top", { ...msg, extra: 1 }), /unknown field extra/);
 	assert.throws(() => hashStruct(types, "Top", { z: { v: 1 } }), /missing field a/);
+});
+
+test("L4: encodeType finds a struct behind a multi-dimensional array, and hashStruct matches the EIP-712 definition", () => {
+	// Review L4: baseOf stripped one array suffix, so B[][] and B[2][] lost their B(...) part.
+	const B = [{ name: "y", type: "uint256" }];
+	assert.equal(encodeType({ A: [{ name: "x", type: "B[][]" }], B }, "A"), "A(B[][] x)B(uint256 y)");
+	assert.equal(encodeType({ A: [{ name: "x", type: "B[2][]" }], B }, "A"), "A(B[2][] x)B(uint256 y)");
+	assert.equal(encodeType({ A: [{ name: "x", type: "B[][3][]" }], B }, "A"), "A(B[][3][] x)B(uint256 y)");
+	// hashStruct for x = [[{y:1}], [{y:2},{y:3}]], composed by hand from the definition:
+	// hashStruct(s) = keccak(typeHash || encodeData(s)); an array encodes as keccak of its members' encodings.
+	const h = (b: Uint8Array) => keccak256(b);
+	const hB = (y: bigint) => h(concat(h(utf8("B(uint256 y)")), bigToBytes32(y)));
+	const want = h(concat(h(utf8("A(B[][] x)B(uint256 y)")), h(concat(h(hB(1n)), h(concat(hB(2n), hB(3n)))))));
+	const got = hashStruct({ A: [{ name: "x", type: "B[][]" }], B }, "A", { x: [[{ y: 1 }], [{ y: 2 }, { y: 3 }]] });
+	assert.equal(bytesToHex(got), bytesToHex(want));
+});
+
+test("L4: type names are looked up as own keys only (Object.prototype names are not types)", () => {
+	// Each throw must be a plain Error from the encoder, never a TypeError from treating a prototype function as a field list.
+	const plainError = (re: RegExp) => (e: unknown) => e instanceof Error && e.constructor === Error && re.test(e.message);
+	for (const name of ["toString", "constructor", "hasOwnProperty", "valueOf"]) {
+		assert.equal(encodeType({ A: [{ name: "x", type: name }] }, "A"), `A(${name} x)`, name);
+		assert.equal(encodeType({ A: [{ name: "x", type: `${name}[]` }] }, "A"), `A(${name}[] x)`, name);
+		assert.throws(() => hashStruct({ A: [{ name: "x", type: name }] }, "A", { x: 1 }), plainError(new RegExp(`unsupported type ${name}`)), name);
+		assert.throws(() => hashStruct({}, name, {}), plainError(new RegExp(`unknown type ${name}`)), name);
+		assert.throws(() => encodeType({}, name), plainError(new RegExp(`unknown type ${name}`)), name);
+	}
+	assert.throws(() => encodeType({ A: [] }, "Missing"), plainError(/unknown type Missing/));
 });
 
 test("utf8() matches TextEncoder, including astral and lone surrogates", () => {
