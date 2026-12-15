@@ -97,7 +97,11 @@ const fail = (reason: MandateReason, detail?: string, extra: Partial<MandateResu
 });
 
 function sameType(a: readonly TypedField[] | undefined, b: readonly TypedField[]): boolean {
-	return Array.isArray(a) && a.length === b.length && a.every((f, i) => f.name === b[i]!.name && f.type === b[i]!.type);
+	return (
+		Array.isArray(a) &&
+		a.length === b.length &&
+		a.every((f, i) => typeof f === "object" && f !== null && f.name === b[i]!.name && f.type === b[i]!.type)
+	);
 }
 
 const asSeconds = (v: unknown): bigint | null => {
@@ -134,6 +138,18 @@ function shapeProblem(m: Record<string, unknown>): string | null {
  * Empty lists grant nothing: an action naming an asset class or counterparty needs it listed.
  */
 export function allows(m: Mandate, action: Action): { ok: true } | { ok: false; detail: string } {
+	// `allows` is exported on its own, so it checks the mandate's shape too (a string list would match by substring).
+	if (
+		typeof m !== "object" ||
+		m === null ||
+		!Array.isArray(m.taskClasses) ||
+		!Array.isArray(m.assetClasses) ||
+		!Array.isArray(m.counterparties) ||
+		[...m.taskClasses, ...m.assetClasses, ...m.counterparties].some((x) => typeof x !== "string") ||
+		typeof m.spendCap !== "string" ||
+		!DEC.test(m.spendCap)
+	)
+		return { ok: false, detail: "not a CAS-1 mandate" };
 	if (typeof action !== "object" || action === null) return { ok: false, detail: "no action" };
 	if (typeof action.taskClass !== "string" || !m.taskClasses.includes(action.taskClass)) return { ok: false, detail: "taskClass not granted" };
 	if (action.assetClass !== undefined && (typeof action.assetClass !== "string" || !m.assetClasses.includes(action.assetClass)))
@@ -161,6 +177,9 @@ export function mandateAnchorId(agent: string, digest: Hex): string {
  * It does NOT read the chain: anchoring and revocation are checked by `verify`.
  */
 export function verifyMandate(typedData: unknown, signature: string, opts: MandateOptions): MandateResult {
+	if (typeof opts !== "object" || opts === null) return fail("MALFORMED", "options must be an object");
+	if (opts.at !== undefined && (typeof opts.at !== "number" || !Number.isSafeInteger(opts.at) || opts.at < 0))
+		return fail("MALFORMED", "at must be whole non-negative unix seconds");
 	if (typeof typedData !== "object" || typedData === null) return fail("MALFORMED", "typed data is not an object");
 	const td = typedData as TypedData;
 	if (td.primaryType !== "Mandate" || typeof td.types !== "object" || td.types === null) return fail("MALFORMED", "primaryType must be Mandate");
@@ -168,7 +187,8 @@ export function verifyMandate(typedData: unknown, signature: string, opts: Manda
 	if (!sameType(td.types.Mandate, MANDATE_TYPE)) return fail("UNSUPPORTED_VERSION", "Mandate type is not the CAS-1 type");
 	const m = td.message as Record<string, unknown>;
 	if (typeof m !== "object" || m === null) return fail("MALFORMED", "message is not an object");
-	if (typeof m.schema !== "string" || !m.schema.startsWith("cas-1.")) return fail("UNSUPPORTED_VERSION", "schema must be cas-1.x");
+	// Exact match (spec 4.2: "cas-1.0" for this version). It also bounds the work: nothing is hashed for a longer string.
+	if (m.schema !== SPEC_VERSION) return fail("UNSUPPORTED_VERSION", `schema must be ${SPEC_VERSION}`);
 	const shape = shapeProblem(m);
 	if (shape) return fail("MALFORMED", shape);
 
