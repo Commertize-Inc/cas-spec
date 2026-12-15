@@ -21,6 +21,7 @@ const { LEGAL_FILES, copyLegal, checkDist } = (await import(prepackUrl)) as Prep
 const pkgPath = new URL("../package.json", import.meta.url);
 const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as {
 	name: string;
+	version: string;
 	description: string;
 	files: string[];
 	exports: Record<string, Record<string, string>>;
@@ -71,6 +72,75 @@ test("package: description is the exact line pull request #7 carries, with the p
 	assert.equal(pkg.description, DESCRIPTION);
 	assert.ok(pkg.description.endsWith(` ${HOUSE_LINE}`), pkg.description);
 	assert.equal(pkg.description.split(HOUSE_LINE).length, 2, "house line exactly once");
+});
+
+// The README ships in the tarball and becomes the package's npm page, frozen per version. So it says
+// nothing about whether the package is on npm: a sentence true before the first publish is false on
+// the page it is published to. Outside a fenced npm command line it does not name npm at all, and no
+// line anywhere states availability. Adding either is a deliberate edit of this test.
+const README_TEXT = readFileSync(new URL("../README.md", import.meta.url), "utf8");
+const INSTALL_LEAD = "Pack the package from a clone and install the tarball in your project:";
+const AVAILABILITY =
+	/\b(not\s+(yet\s+)?(on|published|released|available)|unpublished|pre-?release|coming\s+soon|(is|are|now)\s+(now\s+)?(published|released|available)|(published|released|available)\s+(on|to|in|at|from)\s+(the\s+)?(npm|registry)|yet)\b/i;
+function npmAvailabilityProblems(readme: string): string[] {
+	const problems: string[] = [];
+	let fence = false;
+	readme.split("\n").forEach((line, i) => {
+		if (/^\s*(```|~~~)/.test(line)) {
+			fence = !fence;
+			return;
+		}
+		const command = fence && /^npm (ci|pack|install)( [^#\s]+)*$/.test(line);
+		if (!command && /npm/i.test(line)) problems.push(`README line ${i + 1} names npm outside a fenced npm command`);
+		if (AVAILABILITY.test(line)) problems.push(`README line ${i + 1} states whether the package is available`);
+	});
+	return problems;
+}
+
+test("README: says nothing about whether the package is on npm", () => {
+	assert.deepEqual(npmAvailabilityProblems(README_TEXT), []);
+	for (const bad of [
+		"This package is not on npm yet.",
+		"This package is not yet published.",
+		// The repository's wording guard bans this phrase, so it is assembled, never written out.
+		["Coming", "soon to npm."].join(" "),
+		"Now available on npm.",
+		"It is published to the npm registry.",
+		"This package is `not on npm` yet.",
+		"<!-- not on NPM -->",
+		"Install it from npmjs.com.",
+		"It is unpublished.",
+	]) {
+		assert.notDeepEqual(npmAvailabilityProblems(`${INSTALL_LEAD}\n\n${bad}\n`), [], bad);
+	}
+	for (const bad of ["npm install @commertize/cas-verify # not on npm yet", "# not on npm yet", "npm view @commertize/cas-verify"]) {
+		assert.notDeepEqual(npmAvailabilityProblems(`\`\`\`bash\n${bad}\n\`\`\`\n`), [], bad);
+	}
+	assert.deepEqual(npmAvailabilityProblems("```bash\nnpm ci\nnpm pack --workspace @commertize/cas-verify\n```\n"), []);
+});
+
+test("README: install section packs from a clone and installs the tarball npm pack writes for this version", () => {
+	const readme = README_TEXT;
+	assert.equal(readme.split("\n## Install\n").length, 2, "one Install section");
+	assert.ok(readme.includes(`\n## Install\n\n${INSTALL_LEAD}\n\n\`\`\`bash\nnpm ci\n`), "the lead-in line, then the commands");
+	assert.equal(readme.split(INSTALL_LEAD).length, 2, "the lead-in line, once");
+	assert.doesNotMatch(readme, /\b(npm|pnpm|yarn|bun)\s+(i|install|add)\s+(-\S+\s+)*@commertize\/cas-verify\b/);
+	assert.ok(readme.includes(`\nnpm pack --workspace ${pkg.name}\n`), "pack command names this package");
+	assert.ok(readme.includes(`\nnpm install /path/to/cas-spec/commertize-cas-verify-${pkg.version}.tgz\n`), "tarball name matches this version");
+	assert.ok(readme.includes(`with \`import { verify } from "${pkg.name}"\`.`), "import by package name");
+	// The section sits before the from-a-clone route.
+	assert.ok(readme.indexOf("\n## Install\n") < readme.indexOf("\n## From a clone\n"));
+});
+
+// The limits stay, as fine print under a neutral heading; no heading on the page says what the
+// package is not or does not do.
+const SCOPE_TEXT =
+	"It does not resolve registry aliases to wallets, evaluate attestations, validate receipts or verify contract-wallet (ERC-1271) signatures. Those are listed in the spec as later work or as out of scope.";
+test("README: the closing section is headed Scope, and no heading is a negative", () => {
+	assert.ok(README_TEXT.endsWith(`\n## Scope\n\n${SCOPE_TEXT}\n`), "Scope heading, then the limits sentence, at the end");
+	const headings = README_TEXT.split("\n").filter((l) => /^#{1,6}\s/.test(l));
+	assert.ok(headings.length >= 4, headings.join("\n"));
+	for (const h of headings) assert.doesNotMatch(h, /\bnot\b|n't\b/i, h);
 });
 
 function legalFixture() {

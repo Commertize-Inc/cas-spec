@@ -20,6 +20,19 @@ Reference verifier for CAS-1 (Commertize Agent Standard, draft `cas-1.0`). It ch
 
 Offline mode: pass `snapshot` instead of `provider` (shape in spec section 6.4). The result says `source: "snapshot"` and carries the snapshot's block number.
 
+## Install
+
+Pack the package from a clone and install the tarball in your project:
+
+```bash
+npm ci
+npm pack --workspace @commertize/cas-verify
+cd /path/to/your-project
+npm install /path/to/cas-spec/commertize-cas-verify-0.1.0.tgz
+```
+
+with `import { verify } from "@commertize/cas-verify"`.
+
 ## From a clone
 
 ```bash
@@ -28,6 +41,6 @@ node --experimental-strip-types your-script.ts
 
 with `import { verify } from "./packages/verify-ts/src/index.ts"`.
 
-## What it does not do
+## Scope
 
 It does not resolve registry aliases to wallets, evaluate attestations, validate receipts or verify contract-wallet (ERC-1271) signatures. Those are listed in the spec as later work or as out of scope.
