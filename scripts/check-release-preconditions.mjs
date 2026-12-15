@@ -12,7 +12,9 @@
 // one user, and that user is not the automation account that commits to this repository (matched by
 // numeric user id, which survives a rename); its deployment branches are a custom list that is exactly
 // the branch `main`; and the rules in force on main block force pushes (non_fast_forward) and direct
-// pushes (update, or a pull_request rule whose required_approving_review_count is 1 or more).
+// pushes (update, or a pull_request rule whose required_approving_review_count is 1 or more and
+// which sets dismiss_stale_reviews_on_push or require_last_push_approval, so an approval does not
+// survive a later push).
 // What it does not check: that the reviewer is the repository owner's own account (the API returns
 // the reviewer's login and id, but no account is pinned here, so that stays a check by hand). What it
 // cannot see: the environment's admin-bypass switch (not in the REST API), ruleset bypass actors, and
@@ -89,7 +91,15 @@ export function checkReleasePreconditions({ environment, branchPolicies, rules }
 		else if (!types.has("update")) {
 			// A pull_request rule that needs zero approvals lets an account merge its own pull request.
 			const approving = rules.filter((r) => isObj(r) && r.type === "pull_request" && isObj(r.parameters) && isCount(r.parameters.required_approving_review_count));
+			// An approval that survives a later push lets an account approved once push another change
+			// onto the same pull request and merge it. One of the two switches must be on the same rule.
+			const fresh = approving.filter((r) => r.parameters.dismiss_stale_reviews_on_push === true || r.parameters.require_last_push_approval === true);
 			if (approving.length === 0) problems.push("rules on main: the pull_request rule needs no approving review (required_approving_review_count must be 1 or more)");
+			else if (fresh.length === 0) {
+				problems.push(
+					"rules on main: an approving review on the pull_request rule survives a later push (dismiss_stale_reviews_on_push or require_last_push_approval must be true on the same rule)",
+				);
+			}
 		}
 	}
 	return problems;
