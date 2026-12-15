@@ -182,7 +182,14 @@ interface State {
 }
 
 /** A provider may reject with anything, including undefined or null: the detail must never throw. */
-const errMsg = (e: unknown): string => (e instanceof Error ? e.message : `rejected with ${String(e)}`);
+const errMsg = (e: unknown): string => {
+	try {
+		return e instanceof Error ? String(e.message) : `rejected with ${String(e)}`;
+	} catch {
+		// A null-prototype object, or a toString or message getter that throws: String() itself throws.
+		return "provider error";
+	}
+};
 
 async function readLive(p: Provider, chainId: number, contract: string, id: bigint, block: number | undefined): Promise<State | CredentialResult> {
 	const live = (r: CredentialReason, detail?: string): CredentialResult => res("live", r, detail ? { detail } : {});
@@ -261,6 +268,7 @@ function readSnapshot(s: Snapshot, chainId: number, contract: string, id: bigint
  */
 export async function verifyCredential(chainId: number, contract: string, id: string | bigint, opts: CredentialOptions): Promise<CredentialResult> {
 	const source: "live" | "snapshot" = opts?.snapshot !== undefined && opts?.provider === undefined ? "snapshot" : "live";
+	if (typeof opts !== "object" || opts === null) return res(source, "MALFORMED", { detail: "options must be an object" });
 	if (!Number.isSafeInteger(chainId) || chainId <= 0) return res(source, "MALFORMED", { detail: "chainId" });
 	if (!isAddress(contract)) return res(source, "MALFORMED", { detail: "contract is not an address" });
 	const nid = parseId(id);

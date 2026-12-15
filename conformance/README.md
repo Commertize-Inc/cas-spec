@@ -8,7 +8,7 @@ Suite version: `cas-1.0-verifier`, pinned to spec version `cas-1.0`. Draft until
 
 A case may instead carry `modes: ["live"]` and `liveReads`: values the contract's `isValid` and `paused` (booleans) and `status` (a number) reads return instead of what the snapshot state implies, each encoded as one 32-byte word. Such a case runs live only, because a snapshot cannot disagree with itself. `credential-inconsistent-state` uses it: `isValid` answers false for an issued credential on an unpaused contract, and the expected result is `INCONSISTENT_STATE`.
 
-The cases cover: a valid credential, valid mandates, each revocation reason (for a credential and for a mandate anchor), unlinked, not found, paused, revoked-while-paused, untrusted and missing issuers, wrong subject, wrong kind, wrong chain, wrong signer, a tampered message, the high-s signature form, wrong domain chain and contract, an unsupported type or schema, a non-zero spend cap, the window bounds, scope denials (task, asset, counterparty, amount, empty lists), a credential mismatch, and an unanchored mandate.
+The cases cover: a valid credential, valid mandates, each revocation reason (for a credential and for a mandate anchor), unlinked, not found, paused, revoked-while-paused, untrusted and missing issuers, wrong subject, wrong kind, wrong chain, wrong signer, a tampered message, the high-s signature form, wrong domain chain and contract, an unsupported type or schema, a non-zero spend cap, the window bounds, scope denials (task, asset, counterparty, amount, empty lists), a credential mismatch, an unanchored mandate, and a missing subject (`subject-missing`, which expects `MALFORMED` at step `input`).
 
 Two behaviours have named vectors:
 

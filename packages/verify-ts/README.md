@@ -5,7 +5,7 @@ Reference verifier for CAS-1 (Commertize Agent Standard, draft `cas-1.0`). CAS i
 - **Read-only.** It never signs, holds no key and sends no transaction. The only RPC methods it calls are `eth_chainId`, `eth_blockNumber`, `eth_getCode` and `eth_call`.
 - **Your provider, your issuers.** You pass any EIP-1193 provider and your own trusted-issuer list. It calls no Commertize service.
 - **No runtime dependencies.** Keccak-256, secp256k1 recovery and EIP-712 hashing are written out in `src/` and pinned by tests to published values and to `node:crypto`.
-- **Fail closed.** Every error path gives a reason code, never `VALID`.
+- **Fail closed.** Fails closed: a reason code or a thrown error, never `VALID`.
 
 ## API
 

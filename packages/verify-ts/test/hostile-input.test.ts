@@ -61,17 +61,21 @@ function provider(failOn: string, reason: unknown): Provider {
 	};
 }
 
-test("M1: a provider that rejects with undefined or null gives PROVIDER_ERROR at every read, never a throw", async () => {
-	for (const reason of [undefined, null, "a string", 7]) {
+test("M1: a provider that rejects with any value, even one String() cannot print, gives PROVIDER_ERROR at every read", async () => {
+	// A null-prototype object, and an object whose toString throws: String() itself throws on both.
+	const noProto = Object.create(null);
+	const badToString = { toString: () => { throw new Error("no"); } };
+	const cases: [string, unknown][] = [["undefined", undefined], ["null", null], ["a string", "a string"], ["7", 7], ["null-prototype object", noProto], ["throwing toString", badToString]];
+	for (const [label, reason] of cases) {
 		for (const method of ["eth_chainId", "eth_blockNumber", "eth_getCode", "eth_call"]) {
-			const c = await noThrow(`verifyCredential ${method} ${String(reason)}`, () =>
+			const c = await noThrow(`verifyCredential ${method} ${label}`, () =>
 				verifyCredential(good.chainId, good.contract, good.credentialId, { trustedIssuers: good.trustedIssuers, provider: provider(method, reason) }),
 			);
-			assert.deepEqual([c.valid, c.reason], [false, "PROVIDER_ERROR"], `${method} ${String(reason)}`);
+			assert.deepEqual([c.valid, c.reason], [false, "PROVIDER_ERROR"], `${method} ${label}`);
 		}
 		const { snapshot: _s, ...live } = good;
-		const v = await noThrow(`verify ${String(reason)}`, () => verify({ ...live, provider: provider("eth_blockNumber", reason) }));
-		assert.deepEqual([v.valid, v.reason, v.step], [false, "PROVIDER_ERROR", "input"], String(reason));
+		const v = await noThrow(`verify ${label}`, () => verify({ ...live, provider: provider("eth_blockNumber", reason) }));
+		assert.deepEqual([v.valid, v.reason, v.step], [false, "PROVIDER_ERROR", "input"], label);
 	}
 });
 
@@ -92,6 +96,38 @@ test("L1 and L5: the schema must be exactly cas-1.0; near misses and a 1 MB sche
 		const bad = { ...td, message: { ...td.message, schema } };
 		const r = await noThrow("verifyMandate", () => verifyMandate(bad, sig, mopts));
 		assert.deepEqual([r.valid, r.reason, r.digest], [false, "UNSUPPORTED_VERSION", undefined], schema.slice(0, 20));
+	}
+});
+
+test("options that are not an object give MALFORMED, never a throw: verifyCredential, verify and verifyMandate", async () => {
+	for (const bad of [undefined, null, 7, "options"]) {
+		const c = await noThrow(`verifyCredential opts=${String(bad)}`, () => verifyCredential(good.chainId, good.contract, good.credentialId, bad as never));
+		assert.deepEqual([c.valid, c.reason], [false, "MALFORMED"], String(bad));
+		const v = await noThrow(`verify ${String(bad)}`, () => verify(bad as never));
+		assert.deepEqual([v.valid, v.reason, v.step], [false, "MALFORMED", "input"], String(bad));
+		const m = await noThrow(`verifyMandate opts=${String(bad)}`, () => verifyMandate(td, sig, bad as never));
+		assert.deepEqual([m.valid, m.reason], [false, "MALFORMED"], String(bad));
+	}
+});
+
+test("allows() refuses a bad list element or a bad spendCap even when the action is granted", () => {
+	const m = td.message as unknown as Mandate;
+	const granted = { taskClass: m.taskClasses[0]! };
+	assert.equal(allows(m, granted).ok, true, "control: the action is granted by the real mandate");
+	for (const bad of [
+		{ ...m, taskClasses: [...m.taskClasses, 7] },
+		{ ...m, assetClasses: [...m.assetClasses, null] },
+		{ ...m, counterparties: [...m.counterparties, 7] },
+		{ ...m, spendCap: 0 },
+		{ ...m, spendCap: "abc" },
+	]) {
+		let r: ReturnType<typeof allows>;
+		try {
+			r = allows(bad as never, granted);
+		} catch (e) {
+			assert.fail(`allows threw: ${(e as Error)?.message ?? String(e)}`);
+		}
+		assert.deepEqual(r, { ok: false, detail: "not a CAS-1 mandate" }, JSON.stringify(bad));
 	}
 });
 

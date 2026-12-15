@@ -40,4 +40,4 @@ export {
 export { typedDataDigest, hashStruct, encodeType, type TypedData } from "./eip712.ts";
 export { recoverAddress } from "./secp256k1.ts";
 export { keccak256 } from "./keccak.ts";
-export { toChecksumAddress, isAddress } from "./hex.ts";
+export { toChecksumAddress, isAddress, type Hex } from "./hex.ts";
