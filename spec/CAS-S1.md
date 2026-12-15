@@ -1,6 +1,8 @@
 # CAS-1: Commertize Agent Standard, version 1 (draft)
 
-Status: **draft for public review**, spec version `cas-1.0`. Nothing in this document is final until it is tagged `cas-1.0` in this repository. Editor: Commertize, Inc. Licence: CC-BY-4.0 (see `spec/LICENSE`).
+CAS is a proposed standard; no standards body has adopted it.
+
+Status: **draft for public review**, spec version `cas-1.0`. Nothing in this document is final until it is tagged `cas-1.0` in this repository. Editor: Commertize, Inc. Licence: CC-BY-4.0 (see `LICENSE-SPEC`).
 
 Networks: the examples and conformance vectors in this draft use Base Sepolia (chain id 84532), a test network. No mainnet credential contract exists, and this repository publishes no contract address.
 
@@ -16,7 +18,7 @@ CAS is what a software agent shows before it acts on a real asset or on someone 
 
 An *attestation* is the issuer's public statement of the checks behind a credential class.
 
-Verification is open to anyone. It needs no key and no account, and it can run without contacting the issuer: the result is a deterministic function of chain state plus the mandate body. A hosted verification endpoint, where one exists, is a convenience and never the authority.
+Verification is open to anyone. It needs no key and no account, and it can run without contacting the issuer: the section 6 result is a deterministic function of chain state plus the mandate body. Receipt checks (section 5.1) also depend on the key sources a verifier trusts. A hosted verification endpoint, where one exists, is a convenience and never the authority.
 
 Out of scope: agent identity and discovery (CAS reads existing registries and agent cards and does not replace them), payment rails, custody of any asset or key, and any judgement about an agent's quality. A VALID result means only that the checks in section 6 passed at the block read. It is not an endorsement of the agent, the principal or any action.
 
@@ -71,7 +73,7 @@ A credential is not transferable. There is no transfer function, no approval and
   - `STATUS_REINSTATED` (kind 5) is issued only by `reinstate(oldSubject, newSubject, contentHash)`, to the new address. Its `ref` is an opaque hash of the old address and the content hash, so the record itself does not name the old address. The `STATUS_REINSTATED` ref is `keccak256(enc("CAS-REINSTATE", oldSubject, contentHash))` and does not reveal the old address; readers and indexers MUST obtain the old address from the `Reinstated(id, newSubject, oldSubject)` event (section 3.3), never by deriving it from the ref. An old address is reinstated at most once, a new address succeeds at most one revoked address (`reinstatedTo` and `reinstatedFrom`, section 3.3, read the link both ways), and the new address MUST already hold an `ISSUED` `KYA_REGISTERED` credential: it registers through the normal flow first. `issue(subject, 5, ...)` MUST revert with `StatusKindMisuse`, as MUST `issue(subject, 4, ...)` for a subject that is not revoked.
   - Neither is a credential for section 5 or section 6: a verifier MUST NOT treat either as standing, a permission or a vouch, and the result of `verify` is never `VALID` for one. Read as a credential, a status record gives `NOT_A_CREDENTIAL` (section 6.2), whatever kind was asked for. Read as a status, it is reported as a status record.
 - Reinstating an agent means rotation: the new address first receives its own `KYA_REGISTERED` credential, then `reinstate(revoked, new, contentHash)` records `STATUS_REINSTATED` on the new address and emits `Reinstated` linking it to the revoked one. The revoked address is never registered again. This also governs renewal: renewing a revoked agent is a rotation.
-- Work already in flight settles under its escrow terms, but no `WORK_ACCEPTED` credential is issued to a revoked subject. The rule is what stops a receipt signed while a key was revoked, and anchored after a re-issue, from passing its signature check under the later credential; the verifier alone cannot tell such a receipt apart. (Where one address holds several credentials, a verifier MUST still decide deterministically: an anchored receipt passes its signature check if it passes under any applicable credential, and it passes under a later credential only if it was anchored at or after that credential was issued, so every verifier reading the same state reaches the same result; laundering is possible only in the state this rule forbids.)
+- Work already in flight settles under its escrow terms, but no `WORK_ACCEPTED` credential is issued to a revoked subject. The rule is what stops a receipt signed while a key was revoked, and anchored after a re-issue, from passing its `credential_at_anchor` check (section 5.1) under the later credential; the verifier alone cannot tell such a receipt apart. (Where one address holds several credentials, a verifier MUST still decide deterministically: an anchored receipt (section 5.1) passes its `credential_at_anchor` check if it passes under any applicable credential, and it passes under a later credential only if it was anchored at or after that credential was issued, so every verifier reading the same state reaches the same result; laundering is possible only in the state this rule forbids.)
 
 CAS-1.0 credentials carry no expiry field. A credential whose underlying checks lapse is revoked with `KYA_LAPSED`. Time limits on what an agent may do live in the mandate window (section 4).
 
@@ -196,9 +198,50 @@ Empty lists grant nothing: an action that names an asset class or a counterparty
 
 ### 5.1 Receipt
 
-A receipt is a signed, hash-linked record of one action under a mandate. CAS-1.0 adopts the CAS v0.1 receipt format published in `Commertize-Inc/commertize-agents` (`spec/cas/schemas/receipt.schema.json`): JCS-canonical JSON, a SHA-256 record hash, one or more signatures, and a `prev_hash` chain per mandate. For a CAS-1 mandate, `mandate_id` MUST be the mandate digest (`0x`-prefixed hex). A receipt MAY reference a payment proof or a venue's own signature in `evidence.refs`.
+A receipt is a signed, hash-linked record of one action under a mandate. CAS-1.0 adopts the CAS v0.1 receipt format: JCS-canonical JSON, a SHA-256 record hash, one or more signatures, and a `prev_hash` chain per mandate. **Status: the v0.1 format (its receipt schema and rules C-0 to C-2 and R-1 to R-3) is not yet published at a retrievable, pinned location. It is to be carried in this repository before `cas-1.0` is tagged. Until then the receipt rules in this section cannot be implemented independently, and no conformance mark covers them (section 10).** For a CAS-1 mandate, `mandate_id` MUST be the mandate digest as `0x`-prefixed lowercase hex. A receipt MAY reference a venue's own signature or other evidence in `evidence.refs`.
 
-A receipt is evidence of what the agent recorded. It is not a statement by the issuer.
+**What a receipt means (normative).** A receipt is its receipt signer's signed statement of what that signer observed. It is not proof that a payment is final, settled or irrevocable, that funds were available, or of the solvency or identity of any party, and it is not a register entry. Nor is it a statement that the action was lawful, authorised by anyone other than the mandate it cites, or suitable for any party. Its meaning is limited to its signer's signature and the on-chain or rail references it contains. A receipt signed by anyone other than Commertize, Inc. is not a statement of Commertize, Inc. A relying party that needs finality MUST check the referenced settlement itself; a receipt verifier's output is not that check. In this section "receipt signer" means the holder of a key that signed the receipt; it is not the Issuer of section 2.
+
+**Signer and signatures (normative).** The `signatures` property is outside the hashed body, so anyone holding a receipt can add or remove an entry without changing its hash. The agent's signature is the one that binds the receipt to the mandate. For CAS-1.0 it is a `signatures` entry with `alg` `secp256k1` whose `sig` decodes to 65 bytes `r || s || v`, with `v`, `r` and `s` accepted or refused exactly as in section 4.3, and which recovers, over the agent-signature message, to the cited mandate's `agent`. The agent-signature message is the keccak-256 of the UTF-8 bytes of `"CAS-v0.1\n"` followed by the recomputed `hash` string. Every other entry is a co-signature. A co-signature says nothing about the agent, and the agent's signature says nothing about which co-signatures are present.
+
+**Checks (normative).** A receipt verifier MUST report each check as a separate fact, with an identifier and one of three outcomes: `pass`, `fail` or `not_checked`. An error while running a check is `fail`. A check whose inputs were not supplied is `not_checked`. A check that could not run because an earlier check failed is `not_checked`. The following checks are required, and each MUST appear in the output:
+
+| Identifier | `pass` when |
+|---|---|
+| `schema` | the receipt is valid against the v0.1 receipt schema |
+| `record_hash` | `hash` equals the hash the verifier recomputes from the record (rule C-1) |
+| `signature` | every entry in `signatures` is a valid signature over the message its `alg` defines (for `secp256k1`, the agent-signature message above). The agent's key is taken from the cited mandate; any other key comes from a source the verifier trusts. Each entry is also reported as its own fact, identified as `signature[<index>]` (zero-based position in `signatures`). An entry under a key the verifier has no source for is `not_checked`. The `signature` outcome is `fail` if any entry fails, otherwise `not_checked` if any entry is `not_checked`, otherwise `pass` |
+| `signer_is_mandate_agent` | at least one entry meets the agent-signature rule above for the cited mandate |
+| `mandate_digest` | the verifier recomputed the cited mandate's digest (section 4) from the mandate body, and it equals `mandate_id` |
+| `mandate_signature` | the mandate body's signature passes section 4.3: it recovers to the mandate's `principal` |
+| `mandate_window` | the receipt's `occurred_at` is inside the mandate's window (section 4.2) |
+| `anchor_state_at_block` | at the evaluation block, section 6.2 steps 1, 2 and 4 pass for the cited mandate, with the mandate's `agent` as the subject and its `credentialId` as the credential, on the chain and contract the relying party expects and with the relying party's trusted-issuer set (section 6.1). A chain or contract named only by the mandate's domain does not count |
+
+**Evaluation block.** For an anchored receipt, `anchor_state_at_block` is evaluated at the anchoring block. For a receipt that is not anchored, it is evaluated at the latest block the verifier reads. The verifier reports the block number with the outcome. A receipt that is not anchored therefore does not pass under a mandate that was revoked or ended before that read.
+
+A verifier with no chain access reports `anchor_state_at_block` as `not_checked`, so its summary is `false` (see Summary). Passing every required check does not show that `occurred_at` is true; see section 9.
+
+A verifier MAY add other checks (for example `mandate_scope`, `chain_link`). An anchor, revocation or credential check names the block it read. A relying party MAY remove `signatures` entries it does not recognise before verifying; the agent's signature is unaffected.
+
+**Anchored receipt.** In this document a receipt is anchored when its `hash` is recorded in a transaction on the chain the relying party expects. Its anchoring block is the earliest block that records it, and its anchoring time is that block's timestamp. How a receipt is anchored is part of the v0.1 receipt format, which is not yet published (see Status above). The rule in section 3.2 for an address with several credentials is carried by the check `credential_at_anchor`: it passes when the receipt is anchored and the agent's key passes under at least one applicable credential that was issued at or before the receipt's anchoring time. An applicable credential is a `KYA_REGISTERED` credential of the mandate's `agent`, from an issuer in the relying party's trusted-issuer set, on the contract the relying party expects. For an anchored receipt, `credential_at_anchor` is required and MUST appear in the output. For a receipt that is not anchored, the check is omitted. The `signature` check never consults a credential.
+
+**Summary (normative).** A verifier MAY also report a summary. If it does, the summary MUST be a boolean named `all_reported_checks_passed`, MUST appear in the same output object as the checks, and MUST list the identifiers of every reported check. Its value MUST be `true` if and only if every required check is reported with outcome `pass` and every reported check, required or optional, has outcome `pass`. An omitted required check, or any reported outcome of `fail` or `not_checked`, makes the summary `false`. The summary states only the outcomes of these checks. It does not state any fact they do not test, including payment finality, lawfulness or endorsement by Commertize, Inc. A receipt verifier MUST NOT use `VALID` or any section 6 reason code for a receipt.
+
+A receipt verifier MUST NOT describe any check or summary, in a field name, a value or user-facing text, as paid, settled, final, cleared or irrevocable, or by any other term that asserts payment finality. CAS-1.0 mandates carry `spendCap = 0` and authorise no movement of value, so this version defines no settlement check.
+
+### 5.1.1 Fields that MUST NOT appear in a public receipt (normative)
+
+A public receipt is assumed to be permanent and copied (on-chain, in logs, in third-party caches). A public receipt MUST NOT contain:
+
+- natural-person names, email addresses, phone numbers, postal addresses, IP addresses or device identifiers;
+- government identity numbers, dates of birth, identity-check or business-check results, identity-provider applicant or case identifiers, or investor-status determinations;
+- bank account or routing numbers, payment card data, or ACH trace numbers tied to a person;
+- free-text memo fields, and prompt or conversation content from the agent's call;
+- precise geolocation, tax identifiers, or health, biometric or other special-category data;
+- holdings or positions in a security, or names or identifiers of private transactions or their sponsors;
+- API keys, session or bearer credentials, mandate secrets, or a spend policy that reveals business terms.
+
+A public receipt MAY contain pseudonymous key ids or addresses, salted hashes or commitments of private details, amounts and asset ids (except where the pair discloses a position in a security), timestamps, chain and transaction references, the mandate id, and the receipt signer's signature. A wallet address can still be personal data once it is linked to a person; a receipt signer MUST NOT publish address-to-identity joins. The salt of a salted hash MUST NOT be published with the receipt, and an unsalted hash of an email address or other identifier MUST NOT appear. Private details MAY travel in a separate envelope encrypted to the counterparty and linked to the public receipt by hash.
 
 ### 5.2 Attestation
 
@@ -229,7 +272,7 @@ The live status read is the truth. A relying party MUST NOT cache a `VALID` resu
 
 ### 6.4 Offline mode
 
-A snapshot is `{ spec, chainId, contract, blockNumber, paused, credentials }`, where `credentials` maps decimal ids to records with enum names. Offline results carry `source: "snapshot"` and the snapshot's block number. A snapshot is only as current as its block, and only as trustworthy as whoever produced it; it suits audits, tests and air-gapped review, not a decision to act.
+A snapshot is `{ spec, chainId, contract, blockNumber, paused, credentials }`, where `credentials` maps decimal ids to records with enum names. Offline results carry `source: "snapshot"` and the snapshot's block number. A snapshot is only as current as its block, and only as trustworthy as whoever produced it; it suits record checks, tests and air-gapped review, not a decision to act.
 
 ### 6.5 Reason codes
 
@@ -271,8 +314,9 @@ CAS reads identity and discovery layers and does not duplicate them. This sectio
 - **Signature malleability** is blocked by refusing high-s signatures.
 - **Snapshot trust.** Offline mode trusts the snapshot producer; prefer live reads before an agent acts.
 - **Issuer compromise.** A relying party controls its own trusted-issuer set and can drop an issuer at once. Credentials an issuer wrote stay readable on-chain after that.
+- **Receipt time and chains.** A receipt's `occurred_at` is its signer's claim, not proof of time; only an anchoring time read from chain bounds it. Duplicate, reordered or forked `prev_hash` chains are detected only by the optional `chain_link` check.
 - **Privacy.** No personal data is on-chain. `contentHash` is keyed so it cannot be reversed by guessing.
 
 ## 10. Reference implementation
 
-`packages/verify-ts` (`@commertize/cas-verify`, Apache-2.0) implements sections 3 to 6 with no runtime dependencies. `conformance/` holds the verifier test vectors.
+`packages/verify-ts` (`@commertize/cas-verify`, Apache-2.0) implements parts of sections 3, 4 and 6 as of the vectors' suite version, with no runtime dependencies. The `NOT_A_CREDENTIAL` result of section 6.2 is not yet implemented or covered by the vectors. It does not verify receipts. `conformance/` holds the verifier test vectors. They cover section 6 only, so the "CAS-1 Conformant (verifier)" mark says nothing about receipts. Receipt conformance vectors are needed before `cas-1.0` is tagged, including: a summary over a partial check set, a required check left `not_checked`, a receipt signed by a key other than the mandate's agent, one valid plus one invalid signature, a mandate signed by a key other than its principal, a verifier with no chain access, an anchor on a contract the relying party does not expect, an unknown-key co-signature, and `credential_at_anchor` for a receipt anchored before and after the credential was issued.

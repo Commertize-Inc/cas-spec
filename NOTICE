@@ -1,7 +1,18 @@
 CAS: Commertize Agent Standard
+CAS is a proposed standard; no standards body has adopted it.
 Copyright 2026 Commertize, Inc.
 
 This product includes software developed at Commertize, Inc.
-Code (packages/, scripts/, conformance/vectors/ and the conformance generator) is licensed under the Apache License 2.0 (LICENSE).
-Specification text and prose documentation (spec/, conformance/README.md and other *.md files) are licensed under CC-BY-4.0 (spec/LICENSE).
-"Commertize", "Commertize Agent Standard" and the "CAS-1 Conformant" marks are trademarks of Commertize, Inc. No registration is claimed. The licences in this repository grant no trademark rights; the only permitted use of the marks is the badge rule in conformance/README.md. Commertize may withdraw that permission from a project that misuses a mark.
+
+LICENCES
+Code, schemas, test vectors and the reference verifier (packages/, scripts/, conformance/vectors/, the conformance generator, and any *.schema.json file) are licensed under the Apache License 2.0 (LICENSE).
+Specification prose and prose documentation (spec/*.md, conformance/README.md and the other *.md files) are licensed under the Creative Commons Attribution 4.0 International licence, CC BY 4.0 (LICENSE-SPEC).
+
+Patents: no patent covenant is offered in this version beyond the patent licence in section 3 of the Apache License 2.0 for the code in this repository. A separate covenant for implementations of the specification may be published later as its own change.
+
+TRADEMARKS
+"Commertize", "Commertize Agent Standard" and the "CAS-1 Conformant" marks are claimed as trademarks of Commertize, Inc. No registration is claimed. The Apache License 2.0 and CC BY 4.0 grant no general trademark licence. This policy does not restrict reasonable and customary use in describing the origin of the Work and reproducing the content of this NOTICE file (Apache License 2.0, section 6), attribution required by CC BY 4.0, or other references permitted by law.
+- Compatibility statements: anyone may state truthfully, without asking, that a verifier "passes the CAS-1 verifier conformance suite, version <suite-version>, for specification version <v>", if that verifier passes every published vector in that suite. This is a self-declared test result. It does not show that any issuer, receipt verifier or whole product conforms to CAS. Do not use a Commertize name in a product, company, domain or account name in a way that suggests affiliation, and do not imply that Commertize, Inc. sponsors, endorses, tests or certifies the implementation.
+- "Certified", or any similar claim made with a Commertize name, requires a written agreement with Commertize, Inc.
+- The badge rule for the "CAS-1 Conformant" marks is in conformance/README.md. Commertize, Inc. may withdraw permission from a project that misuses a mark.
+- Commertize, Inc. may update this policy. The version in this repository at the time of use applies.
