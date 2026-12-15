@@ -172,6 +172,25 @@ test("README: a markdown image is refused by its own limb (an image can show any
 	assert.deepEqual(npmAvailabilityProblems("Fail closed! [See the spec][1].\n"), []);
 });
 
+test("README: npm only inside a link destination or reference label is refused (the raw line is read, not only the unmarked one)", () => {
+	// unmarked() removes `](...)` and `][...]`, so these lines name npm only in the raw text.
+	for (const bad of ["See [the registry](https://www.npmjs.com/package/@commertize/cas-verify).", "See [the registry][npm]."]) {
+		assert.deepEqual(npmAvailabilityProblems(`${INSTALL_LEAD}\n\n${bad}\n`), ["README line 3 names npm outside a fenced npm ci/pack/install line"], bad);
+	}
+});
+
+test("README: a carriage return is refused by the ASCII rule, so the line rules refuse CRLF line endings too", () => {
+	assert.deepEqual(npmAvailabilityProblems("Fail closed.\rAgain.\n"), ["README line 1 has a character outside printable ASCII"]);
+	assert.ok(npmAvailabilityProblems(README_TEXT.replaceAll("\n", "\r\n")).includes("README line 1 has a character outside printable ASCII"));
+});
+
+test("README: an indented closing fence still closes the fence, so a prose npm line after it is refused", () => {
+	assert.deepEqual(npmAvailabilityProblems("```bash\nnpm ci\n   ```\nnpm install @commertize/cas-verify\n```\n"), [
+		"README line 4 names npm outside a fenced npm ci/pack/install line",
+		"README: a code fence is never closed",
+	]);
+});
+
 // The README file's bytes are pinned in check-readme.mjs (README_SHA256). The line rules above read
 // text, not rendered markdown, and pass some lines that render as npm or state availability. The pin
 // refuses those, and every other README change, until README_SHA256 is moved in the same commit.
