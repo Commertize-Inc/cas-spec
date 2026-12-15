@@ -5,6 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -79,9 +80,9 @@ test("package: description is the exact line pull request #7 carries, with the p
 // the page it is published to. Outside a fenced npm command line it does not name npm at all, and no
 // line anywhere states availability. The rule lives in scripts/check-readme.mjs, which prepack and the
 // publish workflow also run, so no such sentence reaches a published tarball.
-type CheckReadme = { readmeProblems: (text: unknown) => string[]; checkReadmeFile: (path: string) => string[] };
+type CheckReadme = { readmeProblems: (text: unknown) => string[]; checkReadmeFile: (path: string) => string[]; README_SHA256: string };
 const checkReadmeUrl = new URL("../scripts/check-readme.mjs", import.meta.url).href;
-const { readmeProblems: npmAvailabilityProblems, checkReadmeFile } = (await import(checkReadmeUrl)) as CheckReadme;
+const { readmeProblems: npmAvailabilityProblems, checkReadmeFile, README_SHA256 } = (await import(checkReadmeUrl)) as CheckReadme;
 const README_TEXT = readFileSync(new URL("../README.md", import.meta.url), "utf8");
 const INSTALL_LEAD = "Pack the package from a clone and install the tarball in your project:";
 
@@ -152,6 +153,59 @@ test("README: a fenced npm command line with a # comment is refused by the npm-w
 	assert.deepEqual(npmAvailabilityProblems("```bash\nnpm pack --workspace @commertize/cas-verify extra#npm\n```\n"), [
 		"README line 2 names npm outside a fenced npm ci/pack/install line",
 	]);
+});
+
+test("README: a markdown image is refused by its own limb (an image can show any text)", () => {
+	for (const bad of ["![status](https://example.com/banner.png)", "Get it with n![p](x)m."]) {
+		const problems = npmAvailabilityProblems(`${INSTALL_LEAD}\n\n${bad}\n`);
+		assert.deepEqual(problems, ["README line 3 has a markdown image"], bad);
+	}
+	// A `!` before anything but `[` is ordinary text.
+	assert.deepEqual(npmAvailabilityProblems("Fail closed! [See the spec][1].\n"), []);
+});
+
+// The README file's bytes are pinned in check-readme.mjs (README_SHA256). The line rules above read
+// text, not rendered markdown, and pass some lines that render as npm or state availability. The pin
+// refuses those, and every other README change, until README_SHA256 is moved in the same commit.
+const PIN_LINE = /^README: sha256 [0-9a-f]{64} is not the pinned [0-9a-f]{64}\. /m;
+function readmeFileProblems(text: string) {
+	const path = join(mkdtempSync(join(tmpdir(), "cas-readme-pin-")), "README.md");
+	writeFileSync(path, text);
+	return checkReadmeFile(path);
+}
+const withParagraph = (line: string) => README_TEXT.replace(`${INSTALL_LEAD}\n`, `${INSTALL_LEAD}\n\n${line}\n`);
+
+test("README pin: README_SHA256 is the sha256 of the README bytes, and a byte-identical copy passes", () => {
+	assert.match(README_SHA256, /^[0-9a-f]{64}$/);
+	assert.equal(createHash("sha256").update(readFileSync(new URL("../README.md", import.meta.url))).digest("hex"), README_SHA256);
+	assert.deepEqual(readmeFileProblems(README_TEXT), []);
+});
+
+test("README pin: any change, even one the line rules pass, is refused with a line that says how to move the pin", () => {
+	for (const changed of [`${README_TEXT}\nA harmless sentence.\n`, README_TEXT.replace("Fail closed.", "Fails closed."), README_TEXT.replaceAll("\n", "\r\n"), README_TEXT.slice(0, -1)]) {
+		assert.deepEqual(npmAvailabilityProblems(changed.replaceAll("\r", "")), [], "the line rules alone pass it");
+		const problems = readmeFileProblems(changed);
+		assert.match(problems[0] ?? "", PIN_LINE);
+		assert.match(problems[0] ?? "", /set README_SHA256 in packages\/verify-ts\/scripts\/check-readme\.mjs to the new sha256 in the same commit/);
+	}
+});
+
+test("README pin: a link whose destination or title holds `)` is refused", () => {
+	for (const bad of ["Get it with [n](x(y))pm.", 'Get it with [n](x ")")pm.', "Get it with [n](<1)>)pm."]) {
+		assert.match(readmeFileProblems(withParagraph(bad)).join("\n"), PIN_LINE, bad);
+	}
+});
+
+test("README pin: an availability word wrapped in emphasis or code, or split over two lines, is refused", () => {
+	for (const bad of ["The package is **available** from the registry.", "This package is not _published_ anywhere.", "It is `released` on the registry.", "This package is not\npublished."]) {
+		assert.match(readmeFileProblems(withParagraph(bad)).join("\n"), PIN_LINE, bad);
+	}
+});
+
+test("README pin: a fenced registry install line is refused", () => {
+	const fenced = README_TEXT.replace("```bash\nnpm ci\n", "```bash\nnpm ci\nnpm install @commertize/cas-verify\n");
+	assert.notEqual(fenced, README_TEXT);
+	assert.match(readmeFileProblems(fenced).join("\n"), PIN_LINE);
 });
 
 test("README: install section packs from a clone and installs the tarball npm pack writes for this version", () => {
@@ -308,6 +362,19 @@ test("check-readme (run): exits 0 on this README, 1 on an availability sentence"
 	assert.equal(bad.status, 1);
 	assert.match(bad.stderr, /states whether the package is available/);
 	assert.doesNotMatch(bad.stderr, /check-readme: ok/);
+	// The publish workflow's own step runs this file, so the pin binds there too.
+	const changed = run(`${README_TEXT}\nA harmless sentence.\n`);
+	assert.equal(changed.status, 1);
+	assert.match(changed.stderr, PIN_LINE);
+	assert.doesNotMatch(changed.stderr, /check-readme: ok/);
+});
+
+test("prepack (run): a README with any change exits non-zero on the pin before anything is copied (a hand publish runs prepack)", () => {
+	const r = prepackRun({ dist: ["index.js", "index.d.ts"], readme: `${README_TEXT}\nA harmless sentence.\n` });
+	assert.equal(r.status, 1);
+	assert.match(r.stderr, PIN_LINE);
+	assert.doesNotMatch(r.stdout + r.stderr, /prepack: ok/);
+	assert.equal(existsSync(join(r.pkgDir, "LICENSE")), false, "nothing copied");
 });
 
 test("prepack (run): a stale extra dist file exits non-zero and never prints ok", () => {
