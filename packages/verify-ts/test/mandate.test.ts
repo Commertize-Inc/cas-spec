@@ -74,7 +74,22 @@ test("malformed shapes are refused before any signature work", () => {
 	assert.equal(verifyMandate(null, "0x", { chainId: CHAIN, contract }).reason, "MALFORMED");
 	const td = mandateTypedData(CHAIN, contract, M());
 	assert.equal(verifyMandate({ ...td, primaryType: "Mail" }, "0x", { chainId: CHAIN, contract }).reason, "MALFORMED");
-	assert.equal(verifyMandate({ ...td, types: { ...td.types, Extra: [] } }, "0x", { chainId: CHAIN, contract }).reason, "MALFORMED");
+});
+
+test("spec 4.2: a typed-data object that declares a type other than EIP712Domain and Mandate is UNSUPPORTED_VERSION", () => {
+	// Review L2: this was MALFORMED. The spec puts it beside a changed Mandate type.
+	const td = mandateTypedData(CHAIN, contract, M());
+	const opts = { chainId: CHAIN, contract, at: AT };
+	for (const extra of [{ Extra: [] }, { Person: [{ name: "name", type: "string" }] }, JSON.parse('{"__proto__": []}') as object]) {
+		const r = verifyMandate({ ...td, types: { ...td.types, ...extra } }, `0x${"11".repeat(65)}`, opts);
+		assert.deepEqual([r.valid, r.reason, r.detail], [false, "UNSUPPORTED_VERSION", "unexpected types"], JSON.stringify(extra));
+	}
+	// With a good signature (an unused extra type does not change the digest): still refused.
+	const signed = check(M(), {}, (t) => ((t.types as Record<string, unknown>).Extra = [{ name: "x", type: "uint256" }]));
+	assert.deepEqual([signed.valid, signed.reason], [false, "UNSUPPORTED_VERSION"]);
+	// The controls: the two allowed names pass this step, and a wrong primaryType stays MALFORMED.
+	assert.equal(check(M(), {}).reason, "VALID");
+	assert.equal(verifyMandate({ ...td, primaryType: "Mail" }, "0x", opts).reason, "MALFORMED");
 });
 
 test("domain must be exactly the CAS Mandate domain for this chain and contract", () => {

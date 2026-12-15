@@ -183,7 +183,8 @@ export function verifyMandate(typedData: unknown, signature: string, opts: Manda
 	if (typeof typedData !== "object" || typedData === null) return fail("MALFORMED", "typed data is not an object");
 	const td = typedData as TypedData;
 	if (td.primaryType !== "Mandate" || typeof td.types !== "object" || td.types === null) return fail("MALFORMED", "primaryType must be Mandate");
-	if (Object.keys(td.types).some((k) => k !== "Mandate" && k !== "EIP712Domain")) return fail("MALFORMED", "unexpected types");
+	// Spec 4.2: a type other than EIP712Domain and Mandate is refused like a changed Mandate type.
+	if (Object.keys(td.types).some((k) => k !== "Mandate" && k !== "EIP712Domain")) return fail("UNSUPPORTED_VERSION", "unexpected types");
 	if (!sameType(td.types.Mandate, MANDATE_TYPE)) return fail("UNSUPPORTED_VERSION", "Mandate type is not the CAS-1 type");
 	const m = td.message as Record<string, unknown>;
 	if (typeof m !== "object" || m === null) return fail("MALFORMED", "message is not an object");

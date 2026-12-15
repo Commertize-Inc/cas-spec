@@ -59,4 +59,26 @@ test("packed tarball: installs into an empty project, runs a vector by package n
 	const tsc = join(repoRoot, "node_modules", "typescript", "bin", "tsc");
 	const tc = run(process.execPath, [tsc, "--noEmit", "--strict", "--module", "nodenext", "--moduleResolution", "nodenext", "--target", "es2022", "consumer.ts"], proj);
 	assert.equal(tc.status, 0, tc.stdout + tc.stderr);
+
+	// The shipped files name each other by their shipped names: no relative .ts path in any dist file
+	// (the .d.ts files kept "./hex.ts" through 0.1.0; TypeScript older than 5.0 cannot resolve that).
+	const dist = join(proj, "node_modules", "@commertize", "cas-verify", "dist");
+	const names = readdirSync(dist).sort();
+	assert.ok(names.filter((n) => n.endsWith(".d.ts")).length >= 7, names.join(","));
+	for (const n of names) {
+		const left = [...readFileSync(join(dist, n), "utf8").matchAll(/(["'])(\.\.?\/[^"'\r\n]*\.[mc]?ts)\1/g)].map((m) => m[2]);
+		assert.deepEqual(left, [], `dist/${n}`);
+	}
+
+	// The same consumer under the other resolution modes a consumer may use, and a negative control in each,
+	// so a pass means the types resolved (an unresolved import would make them any, and the control would pass).
+	writeFileSync(join(proj, "wrong.ts"), 'import { verify } from "@commertize/cas-verify";\nexport const n: number = verify;\n');
+	for (const [mod, res] of [["node16", "node16"], ["nodenext", "nodenext"], ["esnext", "bundler"]] as const) {
+		const base = [tsc, "--noEmit", "--strict", "--module", mod, "--moduleResolution", res, "--target", "es2022"];
+		const ok = run(process.execPath, [...base, "consumer.ts"], proj);
+		assert.equal(ok.status, 0, `${res}: ${ok.stdout}${ok.stderr}`);
+		const bad = run(process.execPath, [...base, "wrong.ts"], proj);
+		assert.notEqual(bad.status, 0, `${res}: the negative control typechecked`);
+		assert.match(bad.stdout, /error TS2322/, `${res}: ${bad.stdout}`);
+	}
 });

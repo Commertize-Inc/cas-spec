@@ -10,17 +10,18 @@
 //     rules.json            GET repos/{repo}/rules/branches/main?per_page=100
 // Passes only when: the `release` environment has exactly one required-reviewers rule naming exactly
 // one user, and that user is not the automation account that commits to this repository (matched by
-// numeric user id, which survives a rename); its deployment branches are a custom list that is exactly
+// numeric user id, which survives a rename); its admin-bypass switch reads false (`can_admins_bypass`,
+// a field the GET response carries although GitHub's response schema for it does not list it; if the
+// field is missing, the check fails); its deployment branches are a custom list that is exactly
 // the branch `main`; and the rules in force on main block force pushes (non_fast_forward) and direct
 // pushes (update, or a pull_request rule whose required_approving_review_count is 1 or more and
 // which sets both dismiss_stale_reviews_on_push and require_last_push_approval, so an approval does
 // not survive a later push and cannot come from the account that pushed last).
 // What it does not check: that the reviewer is the repository owner's own account (the API returns
 // the reviewer's login and id, but no account is pinned here, so that stays a check by hand). What it
-// cannot see: the environment's admin-bypass switch (not in the REST API), ruleset bypass actors, and
-// npm's trusted-publisher settings. Those stay owner checks (see the header of
-// .github/workflows/publish.yml). Like any check in a workflow file, it binds only a run of the file as
-// committed on main.
+// cannot see: ruleset bypass actors and npm's trusted-publisher settings. Those stay owner checks (see
+// the header of .github/workflows/publish.yml). Like any check in a workflow file, it binds only a run of
+// the file as committed on main.
 // Fails closed: a missing file, unparsable JSON or an unexpected shape is a problem, never a pass.
 import { readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
@@ -66,6 +67,11 @@ export function checkReleasePreconditions({ environment, branchPolicies, rules }
 					problems.push("environment: the reviewer is the automation account; it would approve its own deployment");
 				}
 			}
+		}
+		// "Allow administrators to bypass configured protection rules". Only an exact false passes: true, a
+		// missing field (GitHub could stop returning it) or any other value is a problem.
+		if (environment.can_admins_bypass !== false) {
+			problems.push("environment: administrators can bypass the protection rules, or the switch is not readable (can_admins_bypass must be false)");
 		}
 		const dbp = environment.deployment_branch_policy;
 		if (!isObj(dbp) || dbp.custom_branch_policies !== true || dbp.protected_branches !== false) {

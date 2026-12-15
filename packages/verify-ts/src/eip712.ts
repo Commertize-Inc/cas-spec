@@ -32,17 +32,22 @@ export function domainType(domain: Record<string, unknown>): TypedField[] {
 	return DOMAIN_FIELDS.filter((f) => domain[f.name] !== undefined);
 }
 
-const baseOf = (t: string): string => t.replace(/\[\d*\]$/, "");
+// Every array suffix, so B[][] and B[2][] both name the struct B.
+const baseOf = (t: string): string => t.replace(/(\[\d*\])+$/, "");
+
+// A struct type is an own key of `types`: Object.prototype names such as toString are not types.
+const isStruct = (types: Types, t: string): boolean => Object.hasOwn(types, t);
 
 function deps(types: Types, primary: string, found: Set<string> = new Set()): Set<string> {
 	const base = baseOf(primary);
-	if (found.has(base) || types[base] === undefined) return found;
+	if (found.has(base) || !isStruct(types, base)) return found;
 	found.add(base);
 	for (const f of types[base]!) deps(types, f.type, found);
 	return found;
 }
 
 export function encodeType(types: Types, primary: string): string {
+	if (!isStruct(types, primary)) throw new Error(`unknown type ${primary}`);
 	const all = [...deps(types, primary)];
 	const rest = all.filter((t) => t !== primary).sort();
 	return [primary, ...rest].map((t) => `${t}(${types[t]!.map((f) => `${f.type} ${f.name}`).join(",")})`).join("");
@@ -59,7 +64,7 @@ function toBigInt(v: unknown): bigint {
 }
 
 function encodeValue(types: Types, type: string, value: unknown): Uint8Array {
-	if (types[type] !== undefined) return hashStruct(types, type, value);
+	if (isStruct(types, type)) return hashStruct(types, type, value);
 	const arr = /^(.*)\[(\d*)\]$/.exec(type);
 	if (arr) {
 		if (!Array.isArray(value)) throw new Error(`${type}: not an array`);
@@ -106,7 +111,7 @@ function encodeValue(types: Types, type: string, value: unknown): Uint8Array {
 }
 
 export function hashStruct(types: Types, primary: string, value: unknown): Uint8Array {
-	const fields = types[primary];
+	const fields = isStruct(types, primary) ? types[primary] : undefined;
 	if (fields === undefined) throw new Error(`unknown type ${primary}`);
 	if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error(`${primary}: not an object`);
 	const obj = value as Record<string, unknown>;
