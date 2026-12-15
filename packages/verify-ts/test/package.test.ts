@@ -112,6 +112,48 @@ test("README: says nothing about whether the package is on npm", () => {
 	assert.deepEqual(checkReadmeFile(fileURLToPath(new URL("../README.md", import.meta.url))), []);
 });
 
+test("README: npm written with a character reference, a non-ASCII character, raw HTML or split by markup is refused", () => {
+	// Each of these renders as the word npm on the package page, and none of them matches /npm/ as typed.
+	const cases: [string, RegExp][] = [
+		["Get it with n&#112;m.", /character reference/],
+		["Get it with n&#x70;m.", /character reference/],
+		["Get it with &nbsp;the registry.", /character reference/],
+		// Browsers decode some references with no semicolon; any `&` before `#` or a letter is refused.
+		["Get it with n&#112m.", /character reference/],
+		["Get it with n&shypm.", /character reference/],
+		["Get it with n​pm.", /outside printable ASCII/],
+		["Get it with n­pm.", /outside printable ASCII/],
+		["Get it with ｎｐｍ.", /outside printable ASCII/],
+		["Get it with n<span>p</span>m.", /raw HTML/],
+		["Get it with n<!-- -->pm.", /raw HTML/],
+		["Get it with n**p**m.", /names npm/],
+		["Get it with n_p_m.", /names npm/],
+		["Get it with n`p`m.", /names npm/],
+		["Get it with [n](https://example.com)pm.", /names npm/],
+		["Get it with [n][1]pm.", /names npm/],
+	];
+	for (const [bad, why] of cases) {
+		const problems = npmAvailabilityProblems(`${INSTALL_LEAD}\n\n${bad}\n`);
+		assert.match(problems.join("\n"), why, bad);
+		assert.doesNotMatch(problems.join("\n"), /states whether/, `${bad}: refused by its own limb, not the phrase list`);
+	}
+	// The character rules read fence lines and fenced lines too.
+	assert.deepEqual(npmAvailabilityProblems("```bash​\nnpm ci\n```\n"), ["README line 1 has a character outside printable ASCII"]);
+	assert.deepEqual(npmAvailabilityProblems("```bash\nnpm ci &amp;\n```\n"), ["README line 2 has an HTML character reference"]);
+	// Ordinary markup and code spans still pass.
+	assert.deepEqual(npmAvailabilityProblems("- **Read-only.** It calls `eth_chainId` and `eth_call`.\n\tIndented.\n"), []);
+});
+
+test("README: a fenced npm command line with a # comment is refused by the npm-word rule itself", () => {
+	// The availability phrase list would also catch `# not on npm yet`; this comment has no such phrase.
+	assert.deepEqual(npmAvailabilityProblems("```bash\nnpm install @commertize/cas-verify # see npmjs.com\n```\n"), [
+		"README line 2 names npm outside a fenced npm ci/pack/install line",
+	]);
+	assert.deepEqual(npmAvailabilityProblems("```bash\nnpm pack --workspace @commertize/cas-verify extra#npm\n```\n"), [
+		"README line 2 names npm outside a fenced npm ci/pack/install line",
+	]);
+});
+
 test("README: install section packs from a clone and installs the tarball npm pack writes for this version", () => {
 	const readme = README_TEXT;
 	assert.equal(readme.split("\n## Install\n").length, 2, "one Install section");
