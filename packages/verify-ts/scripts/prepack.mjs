@@ -1,18 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Commertize, Inc.
 
-// Runs on `npm pack` and `npm publish`, after `npm run build` (package.json "prepack").
-// 1. Refuses a README that says whether the package is on npm (scripts/check-readme.mjs): the README
-//    becomes the npm page, fixed per version.
+// Runs on `npm pack` and on an `npm publish` of the package folder, after `npm run build`
+// (package.json "prepack"). It does not run under `npm publish --ignore-scripts` or when a prebuilt
+// tarball is published; see scripts/check-readme.mjs.
+// 1. Refuses any npm page source other than README.md (a readme key in package.json, another readme*
+//    entry, a README.md that is not a regular file), and a README.md that is not the pinned bytes or
+//    says whether the package is on npm (scripts/check-readme.mjs, checkPackageReadme).
 // 2. Copies the repository's LICENSE and NOTICE into the package folder, so the tarball carries the
 //    licence text. The copies are generated (gitignored); the repository root stays the one source.
 // 3. Refuses a dist that does not match src: every src/*.ts has dist/*.js and dist/*.d.ts, and no
 //    dist file is left over from an older build.
-// Fails closed: any problem exits non-zero, which stops the pack or publish.
+// Fails closed: any problem exits non-zero, which stops the pack or the publish it runs in.
 import { copyFileSync, existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { checkReadmeFile } from "./check-readme.mjs";
+import { checkPackageReadme } from "./check-readme.mjs";
 
 export const LEGAL_FILES = Object.freeze(["LICENSE", "NOTICE"]);
 
@@ -65,7 +68,7 @@ const isMain = (() => {
 if (isMain) {
 	const pkgDir = join(dirname(fileURLToPath(import.meta.url)), "..");
 	const repoRoot = join(pkgDir, "..", "..");
-	const readme = checkReadmeFile(join(pkgDir, "README.md"));
+	const readme = checkPackageReadme(pkgDir);
 	if (readme.length) {
 		console.error(readme.join("\n"));
 		console.error(`prepack: the README must not say whether the package is on npm (${readme.length} problem(s))`);

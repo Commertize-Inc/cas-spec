@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -75,14 +75,21 @@ test("package: description is the exact line pull request #7 carries, with the p
 	assert.equal(pkg.description.split(HOUSE_LINE).length, 2, "house line exactly once");
 });
 
-// The README ships in the tarball and becomes the package's npm page, frozen per version. So it says
-// nothing about whether the package is on npm: a sentence true before the first publish is false on
-// the page it is published to. Outside a fenced npm command line it does not name npm at all, and no
-// line anywhere states availability. The rule lives in scripts/check-readme.mjs, which prepack and the
-// publish workflow also run, so no such sentence reaches a published tarball.
-type CheckReadme = { readmeProblems: (text: unknown) => string[]; checkReadmeFile: (path: string) => string[]; README_SHA256: string };
+// The README ships in the tarball, and npm takes the package page from it, fixed per version, as long
+// as package.json has no readme key and the package folder no other readme* file (both refused below).
+// So it says nothing about whether the package is on npm: a sentence true before the first publish is
+// false on the page it is published to. Outside a fenced npm command line it does not name npm at all,
+// and no line anywhere states availability. The rule lives in scripts/check-readme.mjs, which prepack
+// and the publish workflow also run.
+type CheckReadme = {
+	readmeProblems: (text: unknown) => string[];
+	checkReadmeFile: (path: string) => string[];
+	readmeSourceProblems: (pkgDir: string) => string[];
+	checkPackageReadme: (pkgDir: string) => string[];
+	README_SHA256: string;
+};
 const checkReadmeUrl = new URL("../scripts/check-readme.mjs", import.meta.url).href;
-const { readmeProblems: npmAvailabilityProblems, checkReadmeFile, README_SHA256 } = (await import(checkReadmeUrl)) as CheckReadme;
+const { readmeProblems: npmAvailabilityProblems, checkReadmeFile, readmeSourceProblems, checkPackageReadme, README_SHA256 } = (await import(checkReadmeUrl)) as CheckReadme;
 const README_TEXT = readFileSync(new URL("../README.md", import.meta.url), "utf8");
 const INSTALL_LEAD = "Pack the package from a clone and install the tarball in your project:";
 
@@ -183,7 +190,8 @@ test("README pin: README_SHA256 is the sha256 of the README bytes, and a byte-id
 
 test("README pin: any change, even one the line rules pass, is refused with a line that says how to move the pin", () => {
 	for (const changed of [`${README_TEXT}\nA harmless sentence.\n`, README_TEXT.replace("Fail closed.", "Fails closed."), README_TEXT.replaceAll("\n", "\r\n"), README_TEXT.slice(0, -1)]) {
-		assert.deepEqual(npmAvailabilityProblems(changed.replaceAll("\r", "")), [], "the line rules alone pass it");
+		// CRLF is compared with its carriage returns removed: with them, the ASCII rule refuses it too.
+		assert.deepEqual(npmAvailabilityProblems(changed.replaceAll("\r", "")), [], "the line rules alone pass it once carriage returns are removed");
 		const problems = readmeFileProblems(changed);
 		assert.match(problems[0] ?? "", PIN_LINE);
 		assert.match(problems[0] ?? "", /set README_SHA256 in packages\/verify-ts\/scripts\/check-readme\.mjs to the new sha256 in the same commit/);
@@ -206,6 +214,70 @@ test("README pin: a fenced registry install line is refused", () => {
 	const fenced = README_TEXT.replace("```bash\nnpm ci\n", "```bash\nnpm ci\nnpm install @commertize/cas-verify\n");
 	assert.notEqual(fenced, README_TEXT);
 	assert.match(readmeFileProblems(fenced).join("\n"), PIN_LINE);
+});
+
+// npm builds the package page from package.json's `readme` key when it has one, and otherwise from the
+// first readme* file it finds in the package folder, which need not be README.md (npm 10.9.4 took a
+// `readme.mkd` beside README.md). The pin reads README.md only, so any other source is refused.
+const PKG_JSON = readFileSync(pkgPath, "utf8");
+const SOURCE_LINE = /^README source: /m;
+function sourceFixture(opts: { pkgJson?: string; extra?: string[]; readme?: "file" | "symlink" | "folder" } = {}) {
+	const dir = join(mkdtempSync(join(tmpdir(), "cas-readme-source-")), "verify-ts");
+	mkdirSync(dir);
+	writeFileSync(join(dir, "package.json"), opts.pkgJson ?? PKG_JSON);
+	const readme = opts.readme ?? "file";
+	if (readme === "file") writeFileSync(join(dir, "README.md"), README_TEXT);
+	if (readme === "folder") mkdirSync(join(dir, "README.md"));
+	if (readme === "symlink") {
+		writeFileSync(join(dir, "pinned.md"), README_TEXT);
+		symlinkSync("pinned.md", join(dir, "README.md"));
+	}
+	for (const name of opts.extra ?? []) writeFileSync(join(dir, name), "This package is now available on npm.\n");
+	return dir;
+}
+const withKey = (key: string) => JSON.stringify({ ...JSON.parse(PKG_JSON), [key]: "This package is now available on npm.\n" }, null, "\t");
+
+test("README source: a readme or readmeFilename key in package.json is refused (npm would take the page from it)", () => {
+	assert.deepEqual(checkPackageReadme(sourceFixture()), [], "control: README.md alone passes");
+	for (const key of ["readme", "readmeFilename", "README", "ReadmeFileName"]) {
+		const problems = checkPackageReadme(sourceFixture({ pkgJson: withKey(key) }));
+		assert.equal(problems.length, 1, `${key}: ${problems.join(" | ")}`);
+		assert.match(problems[0] ?? "", new RegExp(`^README source: package\\.json has a "${key}" key`), key);
+	}
+});
+
+test("README source: any other readme* entry in the package folder is refused, whatever its case or type", () => {
+	for (const name of ["readme.mkd", "README.markdown", "README", "readme.txt", "Readme-old.md"]) {
+		const problems = checkPackageReadme(sourceFixture({ extra: [name] }));
+		assert.equal(problems.length, 1, `${name}: ${problems.join(" | ")}`);
+		assert.match(problems[0] ?? "", new RegExp(`^README source: ${name.replace(".", "\\.")} in the package folder`), name);
+	}
+	// A folder or a symlink with a readme* name is refused by its name alone.
+	const withFolder = sourceFixture();
+	mkdirSync(join(withFolder, "readme.d"));
+	assert.match(checkPackageReadme(withFolder).join("\n"), /^README source: readme\.d in the package folder/m);
+	const withLink = sourceFixture();
+	symlinkSync("README.md", join(withLink, "readme.mkd"));
+	assert.match(checkPackageReadme(withLink).join("\n"), /^README source: readme\.mkd in the package folder/m);
+	// README.md itself must be a regular file: a symlink to the pinned bytes, or a folder, is refused.
+	assert.deepEqual(checkPackageReadme(sourceFixture({ readme: "symlink" })), ["README source: README.md is not a regular file (a symlink or a folder is refused)"]);
+	assert.match(checkPackageReadme(sourceFixture({ readme: "folder" })).join("\n"), /^README source: README\.md is not a regular file/m);
+});
+
+test("README source: a missing or unreadable package.json, or one that is not an object, is refused", () => {
+	for (const bad of ["", "not json", "[]", "null", "7"]) {
+		assert.match(checkPackageReadme(sourceFixture({ pkgJson: bad })).join("\n"), SOURCE_LINE, JSON.stringify(bad));
+	}
+	const noManifest = sourceFixture();
+	const missing = join(dirname(noManifest), "missing");
+	assert.match(checkPackageReadme(missing).join("\n"), /^README source: cannot read /m);
+});
+
+test("README source: this package.json has no readme key and the package folder no other readme* file", () => {
+	assert.deepEqual(Object.keys(JSON.parse(PKG_JSON)).filter((k) => /^readme(filename)?$/i.test(k)), []);
+	const pkgDir = fileURLToPath(new URL("..", import.meta.url));
+	assert.deepEqual(readmeSourceProblems(pkgDir), []);
+	assert.deepEqual(checkPackageReadme(pkgDir), []);
 });
 
 test("README: install section packs from a clone and installs the tarball npm pack writes for this version", () => {
@@ -312,12 +384,14 @@ test("checkDist: a sub-folder in src or dist is refused, not skipped", () => {
 // like the repository (LICENSE and NOTICE at the root, the package under packages/verify-ts).
 const prepackFile = fileURLToPath(new URL("../scripts/prepack.mjs", import.meta.url));
 const checkReadmeFileJs = fileURLToPath(new URL("../scripts/check-readme.mjs", import.meta.url));
-function prepackRun(opts: { dist: string[]; legal?: boolean; readme?: string | null }) {
+function prepackRun(opts: { dist: string[]; legal?: boolean; readme?: string | null; pkgJson?: string; extra?: string[] }) {
 	const root = mkdtempSync(join(tmpdir(), "cas-prepack-run-"));
 	const pkgDir = join(root, "packages", "verify-ts");
 	for (const d of ["scripts", "src", "dist"]) mkdirSync(join(pkgDir, d), { recursive: true });
 	copyFileSync(prepackFile, join(pkgDir, "scripts", "prepack.mjs"));
 	copyFileSync(checkReadmeFileJs, join(pkgDir, "scripts", "check-readme.mjs"));
+	writeFileSync(join(pkgDir, "package.json"), opts.pkgJson ?? PKG_JSON);
+	for (const name of opts.extra ?? []) writeFileSync(join(pkgDir, name), "This package is now available on npm.\n");
 	if (opts.readme !== null) writeFileSync(join(pkgDir, "README.md"), opts.readme ?? README_TEXT);
 	if (opts.legal !== false) {
 		writeFileSync(join(root, "LICENSE"), "Apache License\n");
@@ -347,14 +421,45 @@ test("prepack (run): a README that says whether the package is on npm exits non-
 	}
 });
 
+// check-readme's main block, run as the publish workflow step runs it, in a fixture package folder.
+function checkReadmeRun(opts: { readme?: string; pkgJson?: string; extra?: string[] }) {
+	const pkgDir = join(mkdtempSync(join(tmpdir(), "cas-readme-run-")), "verify-ts");
+	mkdirSync(join(pkgDir, "scripts"), { recursive: true });
+	copyFileSync(checkReadmeFileJs, join(pkgDir, "scripts", "check-readme.mjs"));
+	writeFileSync(join(pkgDir, "package.json"), opts.pkgJson ?? PKG_JSON);
+	for (const name of opts.extra ?? []) writeFileSync(join(pkgDir, name), "This package is now available on npm.\n");
+	writeFileSync(join(pkgDir, "README.md"), opts.readme ?? README_TEXT);
+	return spawnSync(process.execPath, [join(pkgDir, "scripts", "check-readme.mjs")], { encoding: "utf8", timeout: 30000 });
+}
+
+const SOURCE_CASES: [string, { pkgJson?: string; extra?: string[] }][] = [
+	["readme key", { pkgJson: withKey("readme") }],
+	["readmeFilename key", { pkgJson: withKey("readmeFilename") }],
+	["second readme.mkd", { extra: ["readme.mkd"] }],
+];
+
+test("check-readme (run): a readme key in package.json or a second readme.mkd exits 1 (the workflow step refuses another page source)", () => {
+	const runs = SOURCE_CASES.map(([, opts]) => checkReadmeRun(opts));
+	// All three cases in one compare, so a failure shows each case's exit status.
+	assert.deepEqual(runs.map((r, i) => `${SOURCE_CASES[i]![0]}: ${r.status}`), SOURCE_CASES.map(([name]) => `${name}: 1`));
+	for (const r of runs) {
+		assert.match(r.stderr, SOURCE_LINE);
+		assert.doesNotMatch(r.stderr, /check-readme: ok/);
+	}
+});
+
+test("prepack (run): a readme key in package.json or a second readme.mkd exits non-zero before anything is copied", () => {
+	const runs = SOURCE_CASES.map(([, opts]) => prepackRun({ dist: ["index.js", "index.d.ts"], ...opts }));
+	assert.deepEqual(runs.map((r, i) => `${SOURCE_CASES[i]![0]}: ${r.status}`), SOURCE_CASES.map(([name]) => `${name}: 1`));
+	for (const r of runs) {
+		assert.match(r.stderr, SOURCE_LINE);
+		assert.doesNotMatch(r.stdout + r.stderr, /prepack: ok/);
+		assert.equal(existsSync(join(r.pkgDir, "LICENSE")), false, "nothing copied");
+	}
+});
+
 test("check-readme (run): exits 0 on this README, 1 on an availability sentence", () => {
-	const run = (readme: string) => {
-		const pkgDir = join(mkdtempSync(join(tmpdir(), "cas-readme-run-")), "verify-ts");
-		mkdirSync(join(pkgDir, "scripts"), { recursive: true });
-		copyFileSync(checkReadmeFileJs, join(pkgDir, "scripts", "check-readme.mjs"));
-		writeFileSync(join(pkgDir, "README.md"), readme);
-		return spawnSync(process.execPath, [join(pkgDir, "scripts", "check-readme.mjs")], { encoding: "utf8", timeout: 30000 });
-	};
+	const run = (readme: string) => checkReadmeRun({ readme });
 	const ok = run(README_TEXT);
 	assert.equal(ok.status, 0, ok.stderr);
 	assert.equal(ok.stdout, "");

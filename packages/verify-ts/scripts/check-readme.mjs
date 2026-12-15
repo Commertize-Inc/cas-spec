@@ -1,9 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Commertize, Inc.
 
-// The package README ships in the tarball and becomes the package's npm page, fixed per version. A
-// sentence about whether the package is on npm is true on one side of the first publish and false on
-// the other, so the README carries none. Four rules, all fail closed:
+// The package README ships in the tarball. npm builds the package page, fixed per version, from
+// package.json's `readme` key when it has one, and otherwise from the first readme* file it finds in
+// the package folder, which need not be README.md (npm 10.9.4 took a `readme.mkd` beside it). So
+// checkPackageReadme first refuses every other source: a `readme` or `readmeFilename` key in
+// package.json (any case), any entry in the package folder whose name starts with `readme` (any case,
+// file, folder or symlink) other than README.md, and a README.md that is not a regular file (a
+// symlink is refused, not followed). With those refused, npm 10.9.4 takes the page from README.md;
+// later npm versions are not checked here.
+// A sentence about whether the package is on npm is true on one side of the first publish and false
+// on the other, so the README carries none. Four rules for README.md, all fail closed:
 //   1. The README file's sha256 is README_SHA256 below. Any other bytes are refused, so a README
 //      change passes only in a commit that also moves README_SHA256, where review sees it. Rules 2
 //      to 4 read text, not rendered markdown, and pass some lines that render as npm or state
@@ -18,15 +25,19 @@
 //      `#` or a letter, semicolon or not), no raw HTML and no markdown image (`![`), and rule 2 also
 //      reads each line with emphasis, code, escape and simple link marks removed. That refuses the
 //      spellings of npm listed in the package tests; it does not refuse every one.
-// Run by prepack (so `npm pack` and every `npm publish`, by hand or by the workflow, stop on a
-// problem), by the publish workflow as its own step, and by the package tests.
-// Usage: node packages/verify-ts/scripts/check-readme.mjs   (reads the README beside this folder)
+// Run by prepack, by the publish workflow as its own step before `npm publish`, and by the package
+// tests; both scripts call checkPackageReadme. prepack stops `npm pack`, and an `npm publish` of the
+// package folder, on a problem. `npm publish --ignore-scripts` and publishing a prebuilt tarball do
+// not run prepack, so they skip this check. On the automated path the workflow's own step is the
+// check, whatever npm does with scripts; a hand publish must be a folder publish without
+// --ignore-scripts for prepack to check it.
+// Usage: node packages/verify-ts/scripts/check-readme.mjs   (checks the package folder beside this folder)
 import { createHash } from "node:crypto";
-import { readFileSync, realpathSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-/** sha256 of packages/verify-ts/README.md, the only README bytes that pass. */
+/** sha256 of packages/verify-ts/README.md, the only README bytes checkReadmeFile passes. */
 export const README_SHA256 = "1697d3adce970c8a6ec78f6d8bfa7158921d9e1af146f398da99ae4e4eb9c951";
 
 const FENCE = /^\s*(```|~~~)/;
@@ -82,6 +93,46 @@ export function checkReadmeFile(path) {
 	return [...problems, ...readmeProblems(bytes.toString("utf8"))];
 }
 
+const README_KEY = /^readme(filename)?$/i;
+
+/** Problems with where npm could take the page from in package folder pkgDir, other than README.md. */
+export function readmeSourceProblems(pkgDir) {
+	const manifestPath = join(pkgDir, "package.json");
+	let manifest;
+	try {
+		manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+	} catch (e) {
+		return [`README source: cannot read ${manifestPath} as JSON: ${e.message}`];
+	}
+	if (manifest === null || typeof manifest !== "object" || Array.isArray(manifest)) return [`README source: ${manifestPath} is not a JSON object`];
+	const problems = [];
+	for (const key of Object.keys(manifest)) {
+		if (README_KEY.test(key)) problems.push(`README source: package.json has a "${key}" key, which npm can use for the package page instead of README.md`);
+	}
+	let names;
+	try {
+		names = readdirSync(pkgDir);
+	} catch (e) {
+		return [...problems, `README source: cannot list ${pkgDir}: ${e.message}`];
+	}
+	for (const name of names.sort()) {
+		if (name !== "README.md" && name.toLowerCase().startsWith("readme")) problems.push(`README source: ${name} in the package folder can be used for the package page instead of README.md`);
+	}
+	let stat;
+	try {
+		stat = lstatSync(join(pkgDir, "README.md"));
+	} catch (e) {
+		return [...problems, `README source: cannot read README.md in ${pkgDir}: ${e.message}`];
+	}
+	if (!stat.isFile()) problems.push("README source: README.md is not a regular file (a symlink or a folder is refused)");
+	return problems;
+}
+
+/** Problems with the package folder at pkgDir: other page sources, then README.md under all four rules. */
+export function checkPackageReadme(pkgDir) {
+	return [...readmeSourceProblems(pkgDir), ...checkReadmeFile(join(pkgDir, "README.md"))];
+}
+
 const isMain = (() => {
 	try {
 		return !!process.argv[1] && pathToFileURL(realpathSync(process.argv[1])).href === pathToFileURL(realpathSync(fileURLToPath(import.meta.url))).href;
@@ -90,8 +141,7 @@ const isMain = (() => {
 	}
 })();
 if (isMain) {
-	const path = join(dirname(fileURLToPath(import.meta.url)), "..", "README.md");
-	const problems = checkReadmeFile(path);
+	const problems = checkPackageReadme(join(dirname(fileURLToPath(import.meta.url)), ".."));
 	if (problems.length) {
 		console.error(problems.join("\n"));
 		console.error(`check-readme: ${problems.length} problem(s); the package README must not say whether the package is on npm`);
