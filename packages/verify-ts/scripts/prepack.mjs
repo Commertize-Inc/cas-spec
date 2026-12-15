@@ -10,8 +10,8 @@
 //    says whether the package is on npm (scripts/check-readme.mjs, checkPackageReadme).
 // 2. Copies the repository's LICENSE and NOTICE into the package folder, so the tarball carries the
 //    licence text. The copies are generated (gitignored); the repository root stays the one source.
-// 3. Refuses a dist that does not match src: every src/*.ts has dist/*.js and dist/*.d.ts, and no
-//    dist file is left over from an older build.
+// 3. Refuses a dist that does not match src: every src/*.ts has dist/*.js and dist/*.d.ts, no
+//    dist file is left over from an older build, and no dist file names a .ts path.
 // Fails closed: any problem exits non-zero, which stops the pack or the publish it runs in.
 import { copyFileSync, existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -56,6 +56,12 @@ export function checkDist(srcDir, distDir) {
 	const expected = new Set(stems.flatMap((s) => [`${s}.js`, `${s}.d.ts`]));
 	for (const e of [...expected].sort()) if (!dist.has(e)) problems.push(`dist/${e} missing`);
 	for (const d of [...dist].sort()) if (!expected.has(d)) problems.push(`dist/${d} has no source in src`);
+	// tsc rewrites "./x.ts" to "./x.js" in the .js files, and the build's second step does it in the .d.ts files
+	// (scripts/dts-specifiers.mjs). A dist file that still names a .ts path comes from a build that skipped one.
+	for (const d of [...dist].sort()) {
+		if (!expected.has(d)) continue;
+		for (const m of readFileSync(join(distDir, d), "utf8").matchAll(/(["'])(\.\.?\/[^"'\r\n]*\.[mc]?ts)\1/g)) problems.push(`dist/${d} names "${m[2]}", a .ts path`);
+	}
 	return problems;
 }
 

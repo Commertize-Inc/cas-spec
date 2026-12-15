@@ -59,7 +59,8 @@ test("package: every export target ships in the tarball (no condition points at 
 });
 
 test("package: prepack builds, then copies the licence files and checks dist", () => {
-	assert.equal(pkg.scripts.build, "tsc -p tsconfig.json");
+	// The second step makes the .d.ts files name ./x.js, the shipped files (scripts/dts-specifiers.mjs).
+	assert.equal(pkg.scripts.build, "tsc -p tsconfig.json && node scripts/dts-specifiers.mjs dist");
 	assert.equal(pkg.scripts.prepack, "npm run build && node scripts/prepack.mjs");
 });
 
@@ -420,6 +421,16 @@ test("checkDist: a missing output is refused", () => {
 test("checkDist: a file in dist with no source (stale build) is refused", () => {
 	const { srcDir, distDir } = distFixture(["index.ts"], ["index.js", "index.d.ts", "old.js"]);
 	assert.deepEqual(checkDist(srcDir, distDir), ["dist/old.js has no source in src"]);
+});
+
+test("checkDist: a dist file that still names a .ts path (a build that skipped a rewrite) is refused", () => {
+	const { srcDir, distDir } = distFixture(["hex.ts", "index.ts"], ["hex.js", "hex.d.ts", "index.js", "index.d.ts"]);
+	writeFileSync(join(distDir, "index.d.ts"), 'export { isAddress } from "./hex.ts";\nexport declare const h: import("./hex.ts").Hex;\n');
+	assert.deepEqual(checkDist(srcDir, distDir), ['dist/index.d.ts names "./hex.ts", a .ts path', 'dist/index.d.ts names "./hex.ts", a .ts path']);
+	writeFileSync(join(distDir, "index.d.ts"), 'export { isAddress } from "./hex.js";\nexport declare const h: import("./hex.js").Hex;\n');
+	assert.deepEqual(checkDist(srcDir, distDir), [], "control: the rewritten file passes");
+	writeFileSync(join(distDir, "index.js"), "export { isAddress } from './hex.ts';\n");
+	assert.deepEqual(checkDist(srcDir, distDir), ['dist/index.js names "./hex.ts", a .ts path']);
 });
 
 test("checkDist: an empty or absent dist is refused", () => {
