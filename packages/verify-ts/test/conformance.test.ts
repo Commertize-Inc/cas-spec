@@ -7,7 +7,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { verify } from "../src/credential.ts";
+import { verify, type VerifyOptions } from "../src/credential.ts";
 import { buildVectors, type Vector } from "./vectors.ts";
 import { fakeProvider } from "./helpers.ts";
 import { renderVectorFile, VECTOR_FILE } from "./vector-file.ts";
@@ -19,7 +19,9 @@ async function run(v: Vector, mode: "snapshot" | "live") {
 	// liveReads values are returned encoded as one uint256 word (bool as 0/1), as the contract would.
 	const w = (n: number) => `0x${n.toString(16).padStart(64, "0")}`;
 	const reads = Object.fromEntries(Object.entries(liveReads ?? {}).map(([k, v]) => [k, w(typeof v === "boolean" ? Number(v) : v)]));
-	const r = await verify(mode === "snapshot" ? { ...rest, snapshot } : { ...rest, provider: fakeProvider(snapshot, reads) });
+	// A vector may leave `subject` out on purpose (subject-missing): verify must refuse it, so the input is passed as given.
+	const input = mode === "snapshot" ? { ...rest, snapshot } : { ...rest, provider: fakeProvider(snapshot, reads) };
+	const r = await verify(input as VerifyOptions);
 	const got = { valid: r.valid, reason: r.reason, step: r.step, ...(r.revokeReason ? { revokeReason: r.revokeReason } : {}) };
 	assert.deepEqual(got, v.expect, `${v.name} (${mode}): ${r.detail ?? ""}`);
 	assert.equal(r.source, mode);

@@ -18,7 +18,8 @@ export interface Vector {
 		chainId: number;
 		contract: string;
 		trustedIssuers: string[];
-		subject: string;
+		/** Absent only in the missing-subject vector, which must be refused as MALFORMED. */
+		subject?: string;
 		credentialId: string;
 		mandate?: { typedData: unknown; signature: string };
 		action?: Action;
@@ -148,6 +149,7 @@ export function buildVectors(): Vector[] {
 			return withMandate(s, action, snap({ [credentialId]: kya, [aid]: a }));
 		})(), { valid: false, reason: "SUBJECT_MISMATCH", step: "mandate" }),
 		V("action-without-mandate", "an action needs a mandate", { ...base, action }, { valid: false, reason: "MALFORMED", step: "input" }),
+		V("subject-missing", "no subject: an issued credential id alone never verifies", (({ subject: _s, ...rest }) => rest)(base), { valid: false, reason: "MALFORMED", step: "input" }),
 	];
 	for (const reason of REVOKE_REASONS) {
 		out.push(V(`credential-revoked-${reason.toLowerCase().replace(/_/g, "-")}`, `credential revoked with ${reason}`, { ...base, snapshot: snap({ [credentialId]: { ...kya, status: "REVOKED", reason } }) }, { valid: false, reason: "REVOKED", step: "credential", revokeReason: reason }));

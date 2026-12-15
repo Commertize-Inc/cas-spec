@@ -181,27 +181,30 @@ interface State {
 	blockNumber: number;
 }
 
+/** A provider may reject with anything, including undefined or null: the detail must never throw. */
+const errMsg = (e: unknown): string => (e instanceof Error ? e.message : `rejected with ${String(e)}`);
+
 async function readLive(p: Provider, chainId: number, contract: string, id: bigint, block: number | undefined): Promise<State | CredentialResult> {
 	const live = (r: CredentialReason, detail?: string): CredentialResult => res("live", r, detail ? { detail } : {});
 	let got: number;
 	try {
 		got = fromQuantity(await p.request({ method: "eth_chainId" }));
 	} catch (e) {
-		return live("PROVIDER_ERROR", (e as Error).message);
+		return live("PROVIDER_ERROR", errMsg(e));
 	}
 	if (got !== chainId) return live("WRONG_CHAIN", `provider is on chain ${got}`);
 	let blockNumber: number;
 	try {
 		blockNumber = block ?? fromQuantity(await p.request({ method: "eth_blockNumber" }));
 	} catch (e) {
-		return live("PROVIDER_ERROR", (e as Error).message);
+		return live("PROVIDER_ERROR", errMsg(e));
 	}
 	const tag = toQuantity(blockNumber);
 	try {
 		const code = await p.request({ method: "eth_getCode", params: [contract, tag] });
 		if (!isHex(code) || code === "0x") return { ...live("NO_CONTRACT"), blockNumber };
 	} catch (e) {
-		return live("PROVIDER_ERROR", (e as Error).message);
+		return live("PROVIDER_ERROR", errMsg(e));
 	}
 	const call = (sel: Hex, arg?: bigint) =>
 		p.request({ method: "eth_call", params: [{ to: contract, data: bytesToHex(concat(hexToBytes(sel), ...(arg === undefined ? [] : [bigToBytes32(arg)]))) }, tag] });
@@ -209,7 +212,7 @@ async function readLive(p: Provider, chainId: number, contract: string, id: bigi
 	try {
 		raw = await Promise.all([call(SELECTORS.credential, id), call(SELECTORS.paused), call(SELECTORS.isValid, id), call(SELECTORS.status, id)]);
 	} catch (e) {
-		return { ...live("PROVIDER_ERROR", (e as Error).message), blockNumber };
+		return { ...live("PROVIDER_ERROR", errMsg(e)), blockNumber };
 	}
 	try {
 		return {
@@ -220,7 +223,7 @@ async function readLive(p: Provider, chainId: number, contract: string, id: bigi
 			blockNumber,
 		};
 	} catch (e) {
-		return { ...live("INCONSISTENT_STATE", (e as Error).message), blockNumber };
+		return { ...live("INCONSISTENT_STATE", errMsg(e)), blockNumber };
 	}
 }
 
@@ -324,13 +327,18 @@ export interface VerifyResult {
  */
 export async function verify(o: VerifyOptions): Promise<VerifyResult> {
 	const source: "live" | "snapshot" = o?.snapshot !== undefined && o?.provider === undefined ? "snapshot" : "live";
-	if (o.action !== undefined && o.mandate === undefined) return { valid: false, reason: "MALFORMED", step: "input", detail: "an action needs a mandate", source };
+	const input = (detail: string): VerifyResult => ({ valid: false, reason: "MALFORMED", step: "input", detail, source });
+	if (typeof o !== "object" || o === null) return input("options must be an object");
+	// The subject is required: without it an issued credential id alone would verify (spec section 6: verify(subject, credentialId, ...)).
+	if (!isAddress(o.subject)) return input("subject is not an address");
+	if (o.mandate !== undefined && (typeof o.mandate !== "object" || o.mandate === null)) return input("mandate must be an object");
+	if (o.action !== undefined && o.mandate === undefined) return input("an action needs a mandate");
 	let blockNumber = o.blockNumber;
 	if (o.provider !== undefined && blockNumber === undefined) {
 		try {
 			blockNumber = fromQuantity(await o.provider.request({ method: "eth_blockNumber" }));
 		} catch (e) {
-			return { valid: false, reason: "PROVIDER_ERROR", step: "input", detail: (e as Error).message, source };
+			return { valid: false, reason: "PROVIDER_ERROR", step: "input", detail: errMsg(e), source };
 		}
 	}
 	const base: CredentialOptions = { trustedIssuers: o.trustedIssuers, provider: o.provider, snapshot: o.snapshot, blockNumber, subject: o.subject };
