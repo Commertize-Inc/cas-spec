@@ -42,7 +42,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 /** sha256 of packages/verify-ts/README.md, the only README bytes checkReadmeFile passes. */
-export const README_SHA256 = "df5ee463b0a7e92fd190325a5135c37aa4653f45474acd2fd917371f4bae7153";
+export const README_SHA256 = "1957eb81756be8d6056a2b11b2e85705ca2b454a93f78cd73e90504f6f1dd58a";
 
 const FENCE = /^\s*(```|~~~)/;
 const NPM_COMMAND = /^npm (ci|pack|install)( [^#\s]+)*$/;
