@@ -14,10 +14,11 @@
 #      deployment branches limited to `main` only; "Allow administrators to
 #      bypass configured protection rules" switched off.
 #   2. A ruleset on `main` that blocks force pushes and direct pushes: a pull
-#      request required, with at least one approving review, and with
-#      "Dismiss stale pull request approvals when new commits are pushed" or
+#      request required, with at least one approving review, and with both
+#      "Dismiss stale pull request approvals when new commits are pushed" and
 #      "Require approval of the most recent reviewable push" on the same rule,
-#      so an approval does not survive a later push. Or "Restrict updates"
+#      so an approval does not survive a later push and the account that
+#      pushed last cannot approve its own push. Or "Restrict updates"
 #      instead; then, checked by hand: its bypass list is the repository
 #      owner's own account only (no role entry such as Write, Maintain or
 #      Repository admin while the automation account holds that role, and no
@@ -36,7 +37,7 @@
 # user, and it is not the automation account (matched by numeric user id); its
 # deployment branches are exactly `main`; and the rules on main block force
 # pushes and direct pushes (a pull request rule must need at least one
-# approving review and must not let an approval survive a later push). It
+# approving review and must have both of the setting 2 switches on). It
 # does not check that the reviewer is the
 # repository owner's own account: that is checked by hand. It cannot see the
 # admin-bypass switch, ruleset bypass actors or npm's settings: those stay

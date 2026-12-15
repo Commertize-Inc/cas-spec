@@ -179,9 +179,9 @@ test("preconditions: an `update` rule blocks direct pushes even beside a zero-ap
 });
 
 const STALE_APPROVAL =
-	"rules on main: an approving review on the pull_request rule survives a later push (dismiss_stale_reviews_on_push or require_last_push_approval must be true on the same rule)";
+	"rules on main: an approving review on the pull_request rule survives a later push or can come from the account that pushed last (dismiss_stale_reviews_on_push and require_last_push_approval must both be true on the same rule)";
 
-test("preconditions: a pull_request rule whose approval survives a later push is refused", () => {
+test("preconditions: a pull_request rule without both fresh-approval switches is refused", () => {
 	const set = (s: Good, dismiss: unknown, lastPush: unknown) => {
 		prParams(s).dismiss_stale_reviews_on_push = dismiss;
 		prParams(s).require_last_push_approval = lastPush;
@@ -195,19 +195,22 @@ test("preconditions: a pull_request rule whose approval survives a later push is
 		}),
 		[STALE_APPROVAL],
 	);
-	// Only the boolean true counts, never a truthy stand-in.
+	// Only the boolean true counts, never a truthy stand-in, even with the other switch on.
 	for (const bad of ["true", 1, {}, [], null, undefined]) {
-		assert.deepEqual(check((s) => set(s, bad, false)), [STALE_APPROVAL], `dismiss ${JSON.stringify(bad)}`);
-		assert.deepEqual(check((s) => set(s, false, bad)), [STALE_APPROVAL], `last push ${JSON.stringify(bad)}`);
+		assert.deepEqual(check((s) => set(s, bad, true)), [STALE_APPROVAL], `dismiss ${JSON.stringify(bad)}`);
+		assert.deepEqual(check((s) => set(s, true, bad)), [STALE_APPROVAL], `last push ${JSON.stringify(bad)}`);
 	}
-	// Either switch on its own is enough.
-	assert.deepEqual(check((s) => set(s, true, false)), []);
-	assert.deepEqual(check((s) => set(s, false, true)), []);
+	// Dismiss-stale alone: an account can push to another account's pull request and then approve
+	// its own push. Last-push alone: whether an approval given before a later push still counts is
+	// GitHub's reading, not this check's. Both switches are required.
+	assert.deepEqual(check((s) => set(s, true, false)), [STALE_APPROVAL]);
+	assert.deepEqual(check((s) => set(s, false, true)), [STALE_APPROVAL]);
+	assert.deepEqual(check((s) => set(s, true, true)), []);
 	// Zero approvals is still its own refusal, whatever the switches say.
 	assert.deepEqual(check((s) => (prParams(s).required_approving_review_count = 0)), [ZERO_APPROVALS]);
 });
 
-test("preconditions: the approving review and the stale-approval switch must be on the same pull_request rule", () => {
+test("preconditions: the approving review and both fresh-approval switches must be on the same pull_request rule", () => {
 	const split = check((s) => {
 		prParams(s).dismiss_stale_reviews_on_push = false;
 		prParams(s).require_last_push_approval = false;
@@ -221,9 +224,20 @@ test("preconditions: the approving review and the stale-approval switch must be 
 	const oneWhole = check((s) => {
 		prParams(s).dismiss_stale_reviews_on_push = false;
 		prParams(s).require_last_push_approval = false;
-		s.rules.push({ ...s.rules[1]!, ruleset_id: 6, parameters: { required_approving_review_count: 1, dismiss_stale_reviews_on_push: true } });
+		s.rules.push({
+			...s.rules[1]!,
+			ruleset_id: 6,
+			parameters: { required_approving_review_count: 1, dismiss_stale_reviews_on_push: true, require_last_push_approval: true },
+		});
 	});
 	assert.deepEqual(oneWhole, []);
+	// Two approving rules, one switch each: no single rule has both.
+	const oneEach = check((s) => {
+		prParams(s).dismiss_stale_reviews_on_push = true;
+		prParams(s).require_last_push_approval = false;
+		s.rules.push({ ...s.rules[1]!, ruleset_id: 6, parameters: { required_approving_review_count: 1, dismiss_stale_reviews_on_push: false, require_last_push_approval: true } });
+	});
+	assert.deepEqual(oneEach, [STALE_APPROVAL]);
 });
 
 test("preconditions: an `update` rule still passes beside a pull_request rule whose approvals survive a push", () => {
@@ -291,9 +305,9 @@ test("preconditions (run): a missing or unreadable settings file exits 1", () =>
 	assert.match(noArg.stderr, /usage/);
 });
 
-test("preconditions (run): a pull_request rule whose approval survives a later push exits 1", () => {
+test("preconditions (run): a pull_request rule with dismiss-stale alone exits 1", () => {
 	const s = good();
-	prParams(s).dismiss_stale_reviews_on_push = false;
+	prParams(s).dismiss_stale_reviews_on_push = true;
 	prParams(s).require_last_push_approval = false;
 	const r = run(asFiles(s));
 	assert.equal(r.status, 1);
