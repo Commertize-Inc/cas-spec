@@ -26,6 +26,9 @@ function good() {
 				{ id: 2, node_id: "x", type: "required_reviewers", prevent_self_review: false, reviewers: [{ type: "User", reviewer: { login: "owner-account", id: 3 } }] },
 			],
 			deployment_branch_policy: { protected_branches: false, custom_branch_policies: true },
+			// "Allow administrators to bypass configured protection rules", off. The GET response carries it,
+			// though GitHub's response schema for the endpoint does not list it.
+			can_admins_bypass: false as unknown,
 		},
 		branchPolicies: { total_count: 1, branch_policies: [{ id: 4, node_id: "y", name: "main", type: "branch" }] },
 		rules: [
@@ -249,6 +252,19 @@ test("preconditions: an `update` rule still passes beside a pull_request rule wh
 	assert.deepEqual(r, []);
 });
 
+test("preconditions: the admin-bypass switch must read exactly false; on, absent or any other value is refused", () => {
+	const msg = /environment: administrators can bypass the protection rules, or the switch is not readable \(can_admins_bypass must be false\)/;
+	for (const v of [true, "false", 0, null, undefined, "", {}]) {
+		const r = check((s) => (s.environment.can_admins_bypass = v));
+		assert.match(r.join("\n"), msg, JSON.stringify(v) ?? "undefined");
+		assert.equal(r.length, 1, `${JSON.stringify(v) ?? "undefined"}: only this problem`);
+	}
+	const absent = check((s) => delete (s.environment as { can_admins_bypass?: unknown }).can_admins_bypass);
+	assert.equal(absent.length, 1);
+	assert.match(absent[0]!, msg);
+	assert.deepEqual(check((s) => (s.environment.can_admins_bypass = false)), [], "control: false passes");
+});
+
 test("preconditions: a full page of rules (100) is refused as possibly truncated", () => {
 	const r = check((s) => {
 		while (s.rules.length < 100) s.rules.push({ type: "deletion" } as never);
@@ -303,6 +319,15 @@ test("preconditions (run): a missing or unreadable settings file exits 1", () =>
 	const noArg = spawnSync(process.execPath, [fileURLToPath(scriptUrl)], { encoding: "utf8", timeout: 30000 });
 	assert.equal(noArg.status, 1);
 	assert.match(noArg.stderr, /usage/);
+});
+
+test("preconditions (run): the admin-bypass switch on exits 1", () => {
+	const s = good();
+	s.environment.can_admins_bypass = true;
+	const r = run(asFiles(s));
+	assert.equal(r.status, 1);
+	assert.match(r.stderr, /can_admins_bypass must be false/);
+	assert.doesNotMatch(r.stdout + r.stderr, /: ok/);
 });
 
 test("preconditions (run): a pull_request rule with dismiss-stale alone exits 1", () => {

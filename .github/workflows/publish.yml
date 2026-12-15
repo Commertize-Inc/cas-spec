@@ -35,13 +35,13 @@
 # permissions) and fails the run, so the job that names `release` never
 # starts, unless: the environment has exactly one required reviewer, it is a
 # user, and it is not the automation account (matched by numeric user id); its
-# deployment branches are exactly `main`; and the rules on main block force
-# pushes and direct pushes (a pull request rule must need at least one
-# approving review and must have both of the setting 2 switches on). It
-# does not check that the reviewer is the
-# repository owner's own account: that is checked by hand. It cannot see the
-# admin-bypass switch, ruleset bypass actors or npm's settings: those stay
-# owner checks.
+# admin-bypass switch reads off (can_admins_bypass is false; the run fails if
+# the field is missing); its deployment branches are exactly `main`; and the
+# rules on main block force pushes and direct pushes (a pull request rule
+# must need at least one approving review and must have both of the setting
+# 2 switches on). It does not check that the reviewer is the repository
+# owner's own account: that is checked by hand. It cannot see ruleset bypass
+# actors or npm's settings: those stay owner checks.
 #
 # No registry secret is stored: npm trusted publishing (OIDC). npm can only
 # configure a trusted publisher on a package that already exists, so the
