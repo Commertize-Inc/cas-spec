@@ -319,7 +319,7 @@ export interface VerifyResult {
 }
 
 /**
- * The CAS-1 verify procedure (spec section 6): credential, then (if given) mandate signature, window and scope,
+ * Parts of the CAS-1 verify procedure (spec section 6): credential, then (if given) mandate signature, window and scope,
  * then the mandate's anchor credential. Every chain read uses one pinned block.
  */
 export async function verify(o: VerifyOptions): Promise<VerifyResult> {

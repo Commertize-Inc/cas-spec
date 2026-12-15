@@ -8,7 +8,7 @@
 		"node": ">=22.6"
 	},
 	"scripts": {
-		"test": "node --conditions=source --experimental-strip-types --test packages/verify-ts/test/*.test.ts",
+		"test": "node --experimental-strip-types --test packages/verify-ts/test/*.test.ts",
 		"typecheck": "tsc -p packages/verify-ts/tsconfig.json --noEmit && tsc -p tsconfig.test.json",
 		"build": "npm run build --workspace @commertize/cas-verify",
 		"vectors": "node --experimental-strip-types packages/verify-ts/test/generate-vectors.ts",

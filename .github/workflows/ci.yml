@@ -47,7 +47,7 @@ jobs:
         run: npm run typecheck
 
       - name: Conformance suite cas-1.0-verifier
-        run: node --conditions=source --experimental-strip-types --test packages/verify-ts/test/conformance.test.ts
+        run: node --experimental-strip-types --test packages/verify-ts/test/conformance.test.ts
 
       - name: Test
         run: npm test

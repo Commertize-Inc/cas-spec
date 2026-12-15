@@ -12,16 +12,19 @@
 	"type": "module",
 	"exports": {
 		".": {
-			"source": "./src/index.ts",
 			"types": "./dist/index.d.ts",
 			"default": "./dist/index.js"
 		}
 	},
-	"files": ["dist", "README.md"],
+	"files": ["dist", "README.md", "LICENSE", "NOTICE"],
 	"engines": {
 		"node": ">=22.6"
 	},
+	"publishConfig": {
+		"access": "public"
+	},
 	"scripts": {
-		"build": "tsc -p tsconfig.json"
+		"build": "tsc -p tsconfig.json",
+		"prepack": "npm run build && node scripts/prepack.mjs"
 	}
 }
