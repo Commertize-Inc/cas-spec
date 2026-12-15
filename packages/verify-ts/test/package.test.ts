@@ -61,8 +61,14 @@ test("package: prepack builds, then copies the licence files and checks dist", (
 	assert.equal(pkg.scripts.prepack, "npm run build && node scripts/prepack.mjs");
 });
 
-test("package: description makes no live claim and carries the proposed-standard line", () => {
-	assert.doesNotMatch(pkg.description, /\blive\b/i);
+// Byte for byte the description in pull request #7 (the licence split and NOTICE change), so this
+// branch and #7 merge in either order without a conflict on the line. Changing it here alone brings
+// the conflict back; change it in both, or after both have landed.
+const DESCRIPTION =
+	"Reference verifier for CAS-1 (Commertize Agent Standard): credential status and signed mandates, live or offline. Read-only, no keys, no runtime dependencies. CAS is a proposed standard; no standards body has adopted it.";
+
+test("package: description is the exact line pull request #7 carries, with the proposed-standard line once", () => {
+	assert.equal(pkg.description, DESCRIPTION);
 	assert.ok(pkg.description.endsWith(` ${HOUSE_LINE}`), pkg.description);
 	assert.equal(pkg.description.split(HOUSE_LINE).length, 2, "house line exactly once");
 });

@@ -1,7 +1,7 @@
 {
 	"name": "@commertize/cas-verify",
 	"version": "0.1.0",
-	"description": "Reference verifier for CAS-1 (Commertize Agent Standard): credential status and signed mandates, read through an EIP-1193 provider you supply or from a state snapshot you supply. Read-only, no keys, no runtime dependencies. CAS is a proposed standard; no standards body has adopted it.",
+	"description": "Reference verifier for CAS-1 (Commertize Agent Standard): credential status and signed mandates, live or offline. Read-only, no keys, no runtime dependencies. CAS is a proposed standard; no standards body has adopted it.",
 	"license": "Apache-2.0",
 	"repository": {
 		"type": "git",
