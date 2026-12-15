@@ -79,6 +79,27 @@ test("M1: a provider that rejects with any value, even one String() cannot print
 	}
 });
 
+test("a provider rejection's detail: an Error's message, \"rejected with <value>\" for anything else, \"provider error\" when unprintable", async () => {
+	// Found by a mutation run: no test read the detail of a non-Error rejection, so reading .message of any value survived.
+	const cases: [string, unknown, string][] = [
+		["an Error", new Error("rpc down"), "rpc down"],
+		["a string", "rate limited", "rejected with rate limited"],
+		["a number", 7, "rejected with 7"],
+		["null", null, "rejected with null"],
+		["undefined", undefined, "rejected with undefined"],
+		["an object", { code: -32000 }, "rejected with [object Object]"],
+		["a null-prototype object", Object.create(null), "provider error"],
+	];
+	for (const [label, reason, detail] of cases) {
+		for (const method of ["eth_chainId", "eth_blockNumber", "eth_getCode", "eth_call"]) {
+			const c = await noThrow(`verifyCredential ${method} ${label}`, () =>
+				verifyCredential(good.chainId, good.contract, good.credentialId, { trustedIssuers: good.trustedIssuers, provider: provider(method, reason) }),
+			);
+			assert.deepEqual([c.valid, c.reason, c.detail], [false, "PROVIDER_ERROR", detail], `${method} ${label}`);
+		}
+	}
+});
+
 test("M1: at must be whole non-negative unix seconds: NaN, 1.5, null, a string, -1 and Infinity are MALFORMED", async () => {
 	for (const at of [Number.NaN, 1.5, null, "1800000000", -1, Number.POSITIVE_INFINITY]) {
 		const r = await noThrow(`verifyMandate at=${String(at)}`, () => verifyMandate(td, sig, { ...mopts, at: at as never }));
