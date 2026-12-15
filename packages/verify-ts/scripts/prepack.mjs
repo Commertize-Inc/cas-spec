@@ -2,8 +2,9 @@
 // Copyright 2026 Commertize, Inc.
 
 // Runs on `npm pack` and on an `npm publish` of the package folder, after `npm run build`
-// (package.json "prepack"). It does not run under `npm publish --ignore-scripts` or when a prebuilt
-// tarball is published; see scripts/check-readme.mjs.
+// (package.json "prepack"). It does not run when ignore-scripts is set from any source (flag, .npmrc,
+// environment or publishConfig; measured in npm 10.9.4) or when a prebuilt tarball is published; see
+// scripts/check-readme.mjs.
 // 1. Refuses any npm page source other than README.md (a readme key in package.json, another readme*
 //    entry, a README.md that is not a regular file), and a README.md that is not the pinned bytes or
 //    says whether the package is on npm (scripts/check-readme.mjs, checkPackageReadme).

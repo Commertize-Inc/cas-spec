@@ -159,11 +159,11 @@ jobs:
       - name: Vectors unchanged
         run: node --experimental-strip-types packages/verify-ts/test/generate-vectors.ts --check
 
-      # The README becomes the npm page for this version. prepack runs the same check again.
+      # Checks that README.md is the only package page source and says nothing about npm availability. prepack runs the same check again.
       - name: Package README says nothing about npm availability
         run: node packages/verify-ts/scripts/check-readme.mjs
 
-      # npm publish runs the package's prepack: build, check the README, copy LICENSE and NOTICE, check dist.
+      # npm publish runs the package's prepack (build, check the README, copy LICENSE and NOTICE, check dist) unless ignore-scripts is set from any source; this file sets it nowhere, and the step above refuses a publishConfig key other than access.
       - name: Publish with provenance
         env:
           DIST_TAG: ${{ inputs.dist_tag }}

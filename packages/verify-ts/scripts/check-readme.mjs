@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Commertize, Inc.
 
-// The package README ships in the tarball. npm builds the package page, fixed per version, from
-// package.json's `readme` key when it has one, and otherwise from the first readme* file it finds in
-// the package folder, which need not be README.md (npm 10.9.4 took a `readme.mkd` beside it). So
-// checkPackageReadme first refuses every other source: a `readme` or `readmeFilename` key in
-// package.json (any case), any entry in the package folder whose name starts with `readme` (any case,
-// file, folder or symlink) other than README.md, and a README.md that is not a regular file (a
-// symlink is refused, not followed). With those refused, npm 10.9.4 takes the page from README.md;
-// later npm versions are not checked here.
+// The package README ships in the tarball. In npm 10.9.4 (read in its source and run), an `npm
+// publish` of the package folder takes the package page text, fixed per version, from package.json's
+// `readme` key when it has one, and otherwise from a README or README.* file in the package folder
+// (any case, a markdown-like extension first), which need not be README.md (npm 10.9.4 took a
+// `readme.mkd` beside it). So checkPackageReadme refuses every other source, and more than npm 10.9.4
+// reads: a `readme` or `readmeFilename` key in package.json (any case), any entry in the package
+// folder whose name starts with `readme` (any case, file, folder or symlink) other than README.md,
+// and a README.md that is not a regular file (a symlink is refused, not followed). With those
+// refused, npm 10.9.4 takes the page from README.md; later npm versions are not checked here.
 // A sentence about whether the package is on npm is true on one side of the first publish and false
 // on the other, so the README carries none. Four rules for README.md, all fail closed:
 //   1. The README file's sha256 is README_SHA256 below. Any other bytes are refused, so a README
@@ -27,10 +28,13 @@
 //      spellings of npm listed in the package tests; it does not refuse every one.
 // Run by prepack, by the publish workflow as its own step before `npm publish`, and by the package
 // tests; both scripts call checkPackageReadme. prepack stops `npm pack`, and an `npm publish` of the
-// package folder, on a problem. `npm publish --ignore-scripts` and publishing a prebuilt tarball do
-// not run prepack, so they skip this check. On the automated path the workflow's own step is the
-// check, whatever npm does with scripts; a hand publish must be a folder publish without
-// --ignore-scripts for prepack to check it.
+// package folder, on a problem. npm does not run prepack when ignore-scripts is set from any source
+// (the --ignore-scripts flag, an .npmrc, the npm_config_ignore_scripts environment variable, or
+// package.json's publishConfig; measured in npm 10.9.4), or when a prebuilt tarball is published, so
+// those skip this check. checkPackageReadme refuses any publishConfig key but `access`, which closes
+// the package.json source; it cannot see an .npmrc or the environment. On the automated path the
+// workflow's own step is the check, whatever npm does with scripts; a hand publish must be a folder
+// publish with ignore-scripts unset from every source for prepack to check it.
 // Usage: node packages/verify-ts/scripts/check-readme.mjs   (checks the package folder beside this folder)
 import { createHash } from "node:crypto";
 import { lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
@@ -94,8 +98,25 @@ export function checkReadmeFile(path) {
 }
 
 const README_KEY = /^readme(filename)?$/i;
+/** The only publishConfig keys allowed. Others, such as ignore-scripts, can stop npm from running prepack. */
+export const PUBLISH_CONFIG_KEYS = Object.freeze(["access"]);
 
-/** Problems with where npm could take the page from in package folder pkgDir, other than README.md. */
+/** Names in a package folder listing, other than the exact name README.md, that start with readme in any case. */
+export function otherReadmeNames(names) {
+	return [...names].sort().filter((name) => name !== "README.md" && name.toLowerCase().startsWith("readme"));
+}
+
+/** Problems with package.json's publishConfig: absent, or an object holding only PUBLISH_CONFIG_KEYS. */
+function publishConfigProblems(manifest) {
+	if (!Object.hasOwn(manifest, "publishConfig")) return [];
+	const config = manifest.publishConfig;
+	if (config === null || typeof config !== "object" || Array.isArray(config)) return ["package.json: publishConfig is not a JSON object"];
+	return Object.keys(config)
+		.filter((key) => !PUBLISH_CONFIG_KEYS.includes(key))
+		.map((key) => `package.json: publishConfig key "${key}" is refused; publishConfig may hold only ${PUBLISH_CONFIG_KEYS.join(", ")}`);
+}
+
+/** Problems with where npm could take the page from in package folder pkgDir, other than README.md, and with publishConfig. */
 export function readmeSourceProblems(pkgDir) {
 	const manifestPath = join(pkgDir, "package.json");
 	let manifest;
@@ -107,16 +128,17 @@ export function readmeSourceProblems(pkgDir) {
 	if (manifest === null || typeof manifest !== "object" || Array.isArray(manifest)) return [`README source: ${manifestPath} is not a JSON object`];
 	const problems = [];
 	for (const key of Object.keys(manifest)) {
-		if (README_KEY.test(key)) problems.push(`README source: package.json has a "${key}" key, which npm can use for the package page instead of README.md`);
+		if (README_KEY.test(key)) problems.push(`README source: package.json has a "${key}" key; only README.md may supply the package page`);
 	}
+	problems.push(...publishConfigProblems(manifest));
 	let names;
 	try {
 		names = readdirSync(pkgDir);
 	} catch (e) {
 		return [...problems, `README source: cannot list ${pkgDir}: ${e.message}`];
 	}
-	for (const name of names.sort()) {
-		if (name !== "README.md" && name.toLowerCase().startsWith("readme")) problems.push(`README source: ${name} in the package folder can be used for the package page instead of README.md`);
+	for (const name of otherReadmeNames(names)) {
+		problems.push(`README source: ${name} in the package folder is refused; only README.md may supply the package page`);
 	}
 	let stat;
 	try {

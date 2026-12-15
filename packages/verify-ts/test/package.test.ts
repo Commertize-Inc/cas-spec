@@ -75,8 +75,8 @@ test("package: description is the exact line pull request #7 carries, with the p
 	assert.equal(pkg.description.split(HOUSE_LINE).length, 2, "house line exactly once");
 });
 
-// The README ships in the tarball, and npm takes the package page from it, fixed per version, as long
-// as package.json has no readme key and the package folder no other readme* file (both refused below).
+// The README ships in the tarball, and npm 10.9.4 takes the package page from it, fixed per version,
+// as long as package.json has no readme key and the package folder no other README* file (refused below).
 // So it says nothing about whether the package is on npm: a sentence true before the first publish is
 // false on the page it is published to. Outside a fenced npm command line it does not name npm at all,
 // and no line anywhere states availability. The rule lives in scripts/check-readme.mjs, which prepack
@@ -86,10 +86,11 @@ type CheckReadme = {
 	checkReadmeFile: (path: string) => string[];
 	readmeSourceProblems: (pkgDir: string) => string[];
 	checkPackageReadme: (pkgDir: string) => string[];
+	otherReadmeNames: (names: string[]) => string[];
 	README_SHA256: string;
 };
 const checkReadmeUrl = new URL("../scripts/check-readme.mjs", import.meta.url).href;
-const { readmeProblems: npmAvailabilityProblems, checkReadmeFile, readmeSourceProblems, checkPackageReadme, README_SHA256 } = (await import(checkReadmeUrl)) as CheckReadme;
+const { readmeProblems: npmAvailabilityProblems, checkReadmeFile, readmeSourceProblems, checkPackageReadme, otherReadmeNames, README_SHA256 } = (await import(checkReadmeUrl)) as CheckReadme;
 const README_TEXT = readFileSync(new URL("../README.md", import.meta.url), "utf8");
 const INSTALL_LEAD = "Pack the package from a clone and install the tarball in your project:";
 
@@ -216,9 +217,10 @@ test("README pin: a fenced registry install line is refused", () => {
 	assert.match(readmeFileProblems(fenced).join("\n"), PIN_LINE);
 });
 
-// npm builds the package page from package.json's `readme` key when it has one, and otherwise from the
-// first readme* file it finds in the package folder, which need not be README.md (npm 10.9.4 took a
-// `readme.mkd` beside README.md). The pin reads README.md only, so any other source is refused.
+// In npm 10.9.4, a folder publish takes the package page from package.json's `readme` key when it has
+// one, and otherwise from a README or README.* file (any case, a markdown-like extension first), which
+// need not be README.md (it took a `readme.mkd` beside README.md). The pin reads README.md only, so
+// every other readme* name and both readme keys are refused, more than npm 10.9.4 reads.
 const PKG_JSON = readFileSync(pkgPath, "utf8");
 const SOURCE_LINE = /^README source: /m;
 function sourceFixture(opts: { pkgJson?: string; extra?: string[]; readme?: "file" | "symlink" | "folder" } = {}) {
@@ -237,7 +239,7 @@ function sourceFixture(opts: { pkgJson?: string; extra?: string[]; readme?: "fil
 }
 const withKey = (key: string) => JSON.stringify({ ...JSON.parse(PKG_JSON), [key]: "This package is now available on npm.\n" }, null, "\t");
 
-test("README source: a readme or readmeFilename key in package.json is refused (npm would take the page from it)", () => {
+test("README source: a readme or readmeFilename key in package.json is refused (only README.md may supply the page)", () => {
 	assert.deepEqual(checkPackageReadme(sourceFixture()), [], "control: README.md alone passes");
 	for (const key of ["readme", "readmeFilename", "README", "ReadmeFileName"]) {
 		const problems = checkPackageReadme(sourceFixture({ pkgJson: withKey(key) }));
@@ -278,6 +280,37 @@ test("README source: this package.json has no readme key and the package folder 
 	const pkgDir = fileURLToPath(new URL("..", import.meta.url));
 	assert.deepEqual(readmeSourceProblems(pkgDir), []);
 	assert.deepEqual(checkPackageReadme(pkgDir), []);
+});
+
+test("README source: only the exact name README.md is exempt; a lowercase readme.md beside it is refused", () => {
+	// A case-insensitive file system cannot hold README.md and readme.md together, so the name rule is
+	// checked on a list of names. Linux, where the publish workflow runs, can hold both.
+	assert.deepEqual(otherReadmeNames(["LICENSE", "README.md", "readme.md", "README.MD", "Readme.md", "dist"]), ["README.MD", "Readme.md", "readme.md"]);
+	assert.deepEqual(otherReadmeNames(["README.md", "LICENSE", "NOTICE", "dist", "package.json"]), []);
+});
+
+// npm skips prepack when ignore-scripts is set from any source, package.json's publishConfig included
+// (measured in npm 10.9.4). prepack cannot refuse a setting that stops it from running, so the check
+// the publish workflow runs as its own step limits publishConfig to the keys this package uses.
+const PUBLISH_CONFIG_LINE = /^package\.json: publishConfig /m;
+const withPublishConfig = (publishConfig: unknown) => JSON.stringify({ ...JSON.parse(PKG_JSON), publishConfig }, null, "\t");
+
+test("package.json check: a publishConfig key other than access is refused (ignore-scripts there skips prepack)", () => {
+	assert.deepEqual(checkPackageReadme(sourceFixture({ pkgJson: withPublishConfig({ access: "public" }) })), [], "control: access only passes");
+	const keys = ["ignore-scripts", "ignoreScripts", "provenance", "tag", "registry"];
+	const refused = keys.map((key) => checkPackageReadme(sourceFixture({ pkgJson: withPublishConfig({ access: "public", [key]: true }) })));
+	// One compare over every key, so a failure shows each key's result.
+	assert.deepEqual(
+		refused.map((problems, i) => `${keys[i]}: ${problems.length} ${PUBLISH_CONFIG_LINE.test(problems.join("\n"))}`),
+		keys.map((key) => `${key}: 1 true`),
+	);
+	for (const bad of ["public", [], null, 7]) {
+		assert.match(checkPackageReadme(sourceFixture({ pkgJson: withPublishConfig(bad) })).join("\n"), PUBLISH_CONFIG_LINE, JSON.stringify(bad));
+	}
+});
+
+test("package: publishConfig holds only access", () => {
+	assert.deepEqual(Object.keys(pkg.publishConfig ?? {}), ["access"]);
 });
 
 test("README: install section packs from a clone and installs the tarball npm pack writes for this version", () => {
@@ -446,6 +479,13 @@ test("check-readme (run): a readme key in package.json or a second readme.mkd ex
 		assert.match(r.stderr, SOURCE_LINE);
 		assert.doesNotMatch(r.stderr, /check-readme: ok/);
 	}
+});
+
+test("check-readme (run): a publishConfig that sets ignore-scripts exits 1 (the workflow step runs even when prepack would not)", () => {
+	const r = checkReadmeRun({ pkgJson: withPublishConfig({ access: "public", "ignore-scripts": true }) });
+	assert.equal(r.status, 1, r.stderr);
+	assert.match(r.stderr, PUBLISH_CONFIG_LINE);
+	assert.doesNotMatch(r.stderr, /check-readme: ok/);
 });
 
 test("prepack (run): a readme key in package.json or a second readme.mkd exits non-zero before anything is copied", () => {
