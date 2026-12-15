@@ -159,7 +159,11 @@ jobs:
       - name: Vectors unchanged
         run: node --experimental-strip-types packages/verify-ts/test/generate-vectors.ts --check
 
-      # npm publish runs the package's prepack: build, copy LICENSE and NOTICE, check dist.
+      # The README becomes the npm page for this version. prepack runs the same check again.
+      - name: Package README says nothing about npm availability
+        run: node packages/verify-ts/scripts/check-readme.mjs
+
+      # npm publish runs the package's prepack: build, check the README, copy LICENSE and NOTICE, check dist.
       - name: Publish with provenance
         env:
           DIST_TAG: ${{ inputs.dist_tag }}

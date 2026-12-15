@@ -2,14 +2,17 @@
 // Copyright 2026 Commertize, Inc.
 
 // Runs on `npm pack` and `npm publish`, after `npm run build` (package.json "prepack").
-// 1. Copies the repository's LICENSE and NOTICE into the package folder, so the tarball carries the
+// 1. Refuses a README that says whether the package is on npm (scripts/check-readme.mjs): the README
+//    becomes the npm page, fixed per version.
+// 2. Copies the repository's LICENSE and NOTICE into the package folder, so the tarball carries the
 //    licence text. The copies are generated (gitignored); the repository root stays the one source.
-// 2. Refuses a dist that does not match src: every src/*.ts has dist/*.js and dist/*.d.ts, and no
+// 3. Refuses a dist that does not match src: every src/*.ts has dist/*.js and dist/*.d.ts, and no
 //    dist file is left over from an older build.
 // Fails closed: any problem exits non-zero, which stops the pack or publish.
 import { copyFileSync, existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { checkReadmeFile } from "./check-readme.mjs";
 
 export const LEGAL_FILES = Object.freeze(["LICENSE", "NOTICE"]);
 
@@ -62,6 +65,12 @@ const isMain = (() => {
 if (isMain) {
 	const pkgDir = join(dirname(fileURLToPath(import.meta.url)), "..");
 	const repoRoot = join(pkgDir, "..", "..");
+	const readme = checkReadmeFile(join(pkgDir, "README.md"));
+	if (readme.length) {
+		console.error(readme.join("\n"));
+		console.error(`prepack: the README must not say whether the package is on npm (${readme.length} problem(s))`);
+		process.exit(1);
+	}
 	try {
 		copyLegal(repoRoot, pkgDir);
 	} catch (e) {
@@ -75,5 +84,5 @@ if (isMain) {
 		process.exit(1);
 	}
 	// stderr, not stdout: `npm pack --json` and `npm publish --json` print their JSON on stdout.
-	console.error(`prepack: ok (${LEGAL_FILES.join(", ")} copied; dist matches src)`);
+	console.error(`prepack: ok (README checked; ${LEGAL_FILES.join(", ")} copied; dist matches src)`);
 }

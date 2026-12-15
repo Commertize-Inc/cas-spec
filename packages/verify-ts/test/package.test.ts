@@ -77,25 +77,13 @@ test("package: description is the exact line pull request #7 carries, with the p
 // The README ships in the tarball and becomes the package's npm page, frozen per version. So it says
 // nothing about whether the package is on npm: a sentence true before the first publish is false on
 // the page it is published to. Outside a fenced npm command line it does not name npm at all, and no
-// line anywhere states availability. Adding either is a deliberate edit of this test.
+// line anywhere states availability. The rule lives in scripts/check-readme.mjs, which prepack and the
+// publish workflow also run, so no such sentence reaches a published tarball.
+type CheckReadme = { readmeProblems: (text: unknown) => string[]; checkReadmeFile: (path: string) => string[] };
+const checkReadmeUrl = new URL("../scripts/check-readme.mjs", import.meta.url).href;
+const { readmeProblems: npmAvailabilityProblems, checkReadmeFile } = (await import(checkReadmeUrl)) as CheckReadme;
 const README_TEXT = readFileSync(new URL("../README.md", import.meta.url), "utf8");
 const INSTALL_LEAD = "Pack the package from a clone and install the tarball in your project:";
-const AVAILABILITY =
-	/\b(not\s+(yet\s+)?(on|published|released|available)|unpublished|pre-?release|coming\s+soon|(is|are|now)\s+(now\s+)?(published|released|available)|(published|released|available)\s+(on|to|in|at|from)\s+(the\s+)?(npm|registry)|yet)\b/i;
-function npmAvailabilityProblems(readme: string): string[] {
-	const problems: string[] = [];
-	let fence = false;
-	readme.split("\n").forEach((line, i) => {
-		if (/^\s*(```|~~~)/.test(line)) {
-			fence = !fence;
-			return;
-		}
-		const command = fence && /^npm (ci|pack|install)( [^#\s]+)*$/.test(line);
-		if (!command && /npm/i.test(line)) problems.push(`README line ${i + 1} names npm outside a fenced npm command`);
-		if (AVAILABILITY.test(line)) problems.push(`README line ${i + 1} states whether the package is available`);
-	});
-	return problems;
-}
 
 test("README: says nothing about whether the package is on npm", () => {
 	assert.deepEqual(npmAvailabilityProblems(README_TEXT), []);
@@ -117,6 +105,11 @@ test("README: says nothing about whether the package is on npm", () => {
 		assert.notDeepEqual(npmAvailabilityProblems(`\`\`\`bash\n${bad}\n\`\`\`\n`), [], bad);
 	}
 	assert.deepEqual(npmAvailabilityProblems("```bash\nnpm ci\nnpm pack --workspace @commertize/cas-verify\n```\n"), []);
+	// Fails closed: no text, an unclosed fence (which would hide prose as commands), a missing file.
+	for (const bad of ["", undefined, null, 7]) assert.notDeepEqual(npmAvailabilityProblems(bad), [], String(bad));
+	assert.deepEqual(npmAvailabilityProblems("```bash\nnpm ci\n"), ["README: a code fence is never closed"]);
+	assert.match(checkReadmeFile(join(mkdtempSync(join(tmpdir(), "cas-readme-")), "README.md")).join("\n"), /^README: cannot read /);
+	assert.deepEqual(checkReadmeFile(fileURLToPath(new URL("../README.md", import.meta.url))), []);
 });
 
 test("README: install section packs from a clone and installs the tarball npm pack writes for this version", () => {
@@ -222,11 +215,14 @@ test("checkDist: a sub-folder in src or dist is refused, not skipped", () => {
 // prepack's main block, run as `npm pack` runs it: a copy of the script in a fixture package laid out
 // like the repository (LICENSE and NOTICE at the root, the package under packages/verify-ts).
 const prepackFile = fileURLToPath(new URL("../scripts/prepack.mjs", import.meta.url));
-function prepackRun(opts: { dist: string[]; legal?: boolean }) {
+const checkReadmeFileJs = fileURLToPath(new URL("../scripts/check-readme.mjs", import.meta.url));
+function prepackRun(opts: { dist: string[]; legal?: boolean; readme?: string | null }) {
 	const root = mkdtempSync(join(tmpdir(), "cas-prepack-run-"));
 	const pkgDir = join(root, "packages", "verify-ts");
 	for (const d of ["scripts", "src", "dist"]) mkdirSync(join(pkgDir, d), { recursive: true });
 	copyFileSync(prepackFile, join(pkgDir, "scripts", "prepack.mjs"));
+	copyFileSync(checkReadmeFileJs, join(pkgDir, "scripts", "check-readme.mjs"));
+	if (opts.readme !== null) writeFileSync(join(pkgDir, "README.md"), opts.readme ?? README_TEXT);
 	if (opts.legal !== false) {
 		writeFileSync(join(root, "LICENSE"), "Apache License\n");
 		writeFileSync(join(root, "NOTICE"), "Example NOTICE\n");
@@ -241,8 +237,35 @@ test("prepack (run): a matching dist exits 0 and writes nothing to stdout (npm p
 	const r = prepackRun({ dist: ["index.js", "index.d.ts"] });
 	assert.equal(r.status, 0, r.stderr);
 	assert.equal(r.stdout, "");
-	assert.match(r.stderr, /^prepack: ok \(LICENSE, NOTICE copied; dist matches src\)\n$/);
+	assert.match(r.stderr, /^prepack: ok \(README checked; LICENSE, NOTICE copied; dist matches src\)\n$/);
 	assert.equal(existsSync(join(r.pkgDir, "LICENSE")), true);
+});
+
+test("prepack (run): a README that says whether the package is on npm exits non-zero before anything is copied", () => {
+	for (const readme of [README_TEXT.replace(`${INSTALL_LEAD}\n`, `This package is not on npm yet. ${INSTALL_LEAD}\n`), `${README_TEXT}\nNow available on npm.\n`, null]) {
+		const r = prepackRun({ dist: ["index.js", "index.d.ts"], readme });
+		assert.equal(r.status, 1, String(readme).slice(-40));
+		assert.match(r.stderr, /^README/m);
+		assert.doesNotMatch(r.stdout + r.stderr, /prepack: ok/);
+		assert.equal(existsSync(join(r.pkgDir, "LICENSE")), false, "nothing copied");
+	}
+});
+
+test("check-readme (run): exits 0 on this README, 1 on an availability sentence", () => {
+	const run = (readme: string) => {
+		const pkgDir = join(mkdtempSync(join(tmpdir(), "cas-readme-run-")), "verify-ts");
+		mkdirSync(join(pkgDir, "scripts"), { recursive: true });
+		copyFileSync(checkReadmeFileJs, join(pkgDir, "scripts", "check-readme.mjs"));
+		writeFileSync(join(pkgDir, "README.md"), readme);
+		return spawnSync(process.execPath, [join(pkgDir, "scripts", "check-readme.mjs")], { encoding: "utf8", timeout: 30000 });
+	};
+	const ok = run(README_TEXT);
+	assert.equal(ok.status, 0, ok.stderr);
+	assert.equal(ok.stdout, "");
+	const bad = run(`${README_TEXT}\nThis package is not on npm yet.\n`);
+	assert.equal(bad.status, 1);
+	assert.match(bad.stderr, /states whether the package is available/);
+	assert.doesNotMatch(bad.stderr, /check-readme: ok/);
 });
 
 test("prepack (run): a stale extra dist file exits non-zero and never prints ok", () => {
@@ -429,6 +452,16 @@ test("publish workflow: every action is pinned by full commit SHA", () => {
 	const uses = workflow.split("\n").filter((l) => /^\s*(- )?uses:/.test(l));
 	assert.ok(uses.length >= 4);
 	for (const l of uses) assert.match(l, /uses: [\w.-]+\/[\w.-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$/, l);
+});
+
+test("publish workflow: the README check runs as its own step in the publish job, before npm publish", () => {
+	const publish = jobs(workflow).get("publish")!;
+	const lines = publish.split("\n");
+	const step = lines.indexOf("        run: node packages/verify-ts/scripts/check-readme.mjs");
+	const pub = lines.findIndex((l) => /^ {8}run: npm publish /.test(l));
+	assert.ok(step > 0 && pub > step, "README check before npm publish");
+	assert.equal(lines[step - 1], "      - name: Package README says nothing about npm availability");
+	assert.equal(count(workflow, /check-readme\.mjs/), 1, "one call in the file");
 });
 
 test("publish workflow: the typed version must equal package.json before publishing", () => {
