@@ -163,7 +163,7 @@ jobs:
       - name: Package README says nothing about npm availability
         run: node packages/verify-ts/scripts/check-readme.mjs
 
-      # npm publish runs the package's prepack (build, check the README, copy LICENSE and NOTICE, check dist) unless ignore-scripts is set from any source; this file sets it nowhere, and the step above refuses a publishConfig key other than access.
+      # npm publish runs the package's prepack (build, check the README, copy LICENSE and NOTICE, check dist) unless ignore-scripts is set from any source; this step does not set it (the --ignore-scripts on npm ci above applies to that command only), and the README step above refuses a publishConfig key other than access.
       - name: Publish with provenance
         env:
           DIST_TAG: ${{ inputs.dist_tag }}

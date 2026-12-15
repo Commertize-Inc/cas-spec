@@ -297,6 +297,9 @@ const withPublishConfig = (publishConfig: unknown) => JSON.stringify({ ...JSON.p
 
 test("package.json check: a publishConfig key other than access is refused (ignore-scripts there skips prepack)", () => {
 	assert.deepEqual(checkPackageReadme(sourceFixture({ pkgJson: withPublishConfig({ access: "public" }) })), [], "control: access only passes");
+	// JSON.stringify drops a key whose value is undefined, so this package.json has no publishConfig at all.
+	assert.equal(Object.hasOwn(JSON.parse(withPublishConfig(undefined)), "publishConfig"), false);
+	assert.deepEqual(checkPackageReadme(sourceFixture({ pkgJson: withPublishConfig(undefined) })), [], "no publishConfig passes");
 	const keys = ["ignore-scripts", "ignoreScripts", "provenance", "tag", "registry"];
 	const refused = keys.map((key) => checkPackageReadme(sourceFixture({ pkgJson: withPublishConfig({ access: "public", [key]: true }) })));
 	// One compare over every key, so a failure shows each key's result.
