@@ -1,0 +1,12 @@
+# Build tools for .github/workflows/publish-py.yml, Python 3.12 on ubuntu-24.04.
+# Installed with: pip install --only-binary=:all: --no-deps -r build-requirements.txt
+# Then built with: python -m build --no-isolation (nothing else is fetched at build time).
+# Exact versions, each the latest on PyPI on 2026-12-16, every dependency listed (--no-deps).
+build==1.6.1
+pyproject-hooks==1.3.3
+packaging==26.4
+hatchling==1.33.0
+pathspec==1.1.1
+pluggy==1.7.0
+tomlkit==0.15.3
+trove-classifiers==2026.9.21.13

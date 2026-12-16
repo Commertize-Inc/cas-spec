@@ -44,6 +44,7 @@ const SPEC_TERMS = /\b(fees?|pric(e|es|ing)|payouts?|royalt(y|ies)|stak(e|ing)|r
 const EXEMPT_LINES = new Map([
 	["conformance/README.md", new Set(["- The badge text MUST read 'CAS-1 Conformant (verifier) · cas-1.0-verifier' or the issuer equivalent, and MUST NOT include 'certified', 'approved', 'verified by Commertize' or the Commertize logo."])],
 	[".github/workflows/publish.yml", new Set(["      id-token: write"])],
+	[".github/workflows/publish-py.yml", new Set(["      id-token: write"])],
 ]);
 
 const files = [];
