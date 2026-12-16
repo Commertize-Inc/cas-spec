@@ -1,33 +1,47 @@
 # Publishes commertize-cas-verify (packages/verify-py) to PyPI.
 #
-# Trigger: a pushed tag of the form verify-py-v<version> only. Nothing
-# publishes on a branch push, a pull request, a release or a manual run.
-# The tag must name the version in packages/verify-py/pyproject.toml and
-# point at a commit on main.
+# Manual trigger only (workflow_dispatch), on main: nothing publishes on a
+# push, a tag, a release or a pull request. Same design as publish.yml (the
+# npm path). The version typed in must equal packages/verify-py/pyproject.toml
+# and the module's __version__. A tag verify-py-v<version> may be created
+# afterwards as a record; it triggers nothing.
 #
-# PRECONDITIONS. This file cannot protect a release by itself: anyone who can
-# push a branch or a tag can edit it, and its `if:`, `environment:` and
-# `needs:` lines bind only a run of the file unchanged. The protection lives
-# in settings the repository owner sets BEFORE the first tag push:
+# PRECONDITIONS. This file cannot protect a release by itself. Anyone who can
+# push a branch can edit it, and its `if:`, `environment:` and `needs:` lines
+# bind only a run of the file unchanged. The protection lives in repository
+# and PyPI settings that the repository owner must set BEFORE any run:
 #   1. Environment `pypi`: the repository owner's own account as the only
 #      required reviewer (never the automation account that commits here);
-#      "Allow administrators to bypass configured protection rules" off;
-#      deployment branches and tags: selected, exactly one rule, the tag
-#      pattern `verify-py-v*`.
-#   2. PyPI trusted publisher for commertize-cas-verify (pending publisher
+#      deployment branches limited to `main` only (one branch rule, no tag
+#      rule); "Allow administrators to bypass configured protection rules"
+#      switched off. A run from any other branch, which could carry a
+#      modified copy of this file, can then never enter `pypi`.
+#   2. The ruleset on `main` that already guards publish.yml: force pushes and
+#      direct pushes blocked, a pull request with at least one approving
+#      review, "Dismiss stale pull request approvals when new commits are
+#      pushed" and "Require approval of the most recent reviewable push" on.
+#      So every commit that can reach `pypi` was reviewed.
+#   3. PyPI trusted publisher for commertize-cas-verify (pending publisher
 #      until the first upload): owner Commertize-Inc, repository cas-spec,
-#      workflow publish-py.yml, environment pypi.
-# The `preconditions` job reads setting 1 (GET only, read-only permissions)
-# and fails the run, so the job that names `pypi` never starts, unless the
-# environment has exactly one required reviewer, a user who is not the
-# automation account (numeric user id), admin bypass reads false, and the
-# deployment rules are exactly the tag pattern above. It cannot see PyPI's
-# settings or check that the reviewer is the owner's own account: those stay
-# owner checks.
+#      workflow publish-py.yml, environment pypi. PyPI has no branch field;
+#      setting 1 is what limits the branch.
+# Settings 1 and 2 hold only against accounts without admin on this
+# repository, because an admin can change them.
+#
+# The `preconditions` job reads settings 1 and 2 (GET only, read-only
+# permissions) and fails the run, so the job that names `pypi` never starts,
+# unless: the environment has exactly one required reviewer, the user with
+# numeric id 226187197 (the repository owner's account); its admin-bypass
+# switch reads false (the run fails if the field is missing); its deployment
+# rules are exactly the branch `main`; and the rules on main block force
+# pushes and direct pushes as in setting 2. It cannot see PyPI's settings or
+# ruleset bypass actors: those stay owner checks.
 #
 # No registry secret is stored: PyPI trusted publishing (OIDC). Only the
-# publish job holds the OIDC write permission, and it runs no repository code: it
-# downloads the built files and hands them to the pinned publish action.
+# publish job holds the OIDC write permission, and it runs no repository code:
+# it downloads the built files and hands them to the pinned publish action.
+# The publish action runs its container image by tag (ghcr.io, tag = the
+# action commit below); the action has no input to pin that image by digest.
 # Build tools are installed as wheels at exact versions, every dependency
 # listed (packages/verify-py/build-requirements.txt), and the build runs
 # without isolation, so no unlisted package is fetched at build time.
@@ -36,9 +50,12 @@
 name: publish-py
 
 on:
-  push:
-    tags:
-      - "verify-py-v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to publish. Must equal the version in packages/verify-py/pyproject.toml."
+        required: true
+        type: string
 
 permissions: {}
 
@@ -49,7 +66,7 @@ concurrency:
 jobs:
   test:
     name: test (python ${{ matrix.python }})
-    if: startsWith(github.ref, 'refs/tags/verify-py-v')
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -84,7 +101,7 @@ jobs:
 
   preconditions:
     name: release preconditions
-    if: startsWith(github.ref, 'refs/tags/verify-py-v')
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -92,36 +109,47 @@ jobs:
       actions: read
     steps:
       # GET only. A missing environment is a 404, which fails this step.
-      - name: Environment pypi matches the preconditions
+      - name: Environment pypi and rules on main match the preconditions
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          AUTOMATION_ACCOUNT_ID: "282965967"
+          OWNER_ACCOUNT_ID: "226187197"
         run: |
           set -euo pipefail
           d="$RUNNER_TEMP/pypi-settings"
           mkdir -p "$d"
           gh api "repos/$GITHUB_REPOSITORY/environments/pypi" > "$d/environment.json"
           gh api "repos/$GITHUB_REPOSITORY/environments/pypi/deployment-branch-policies?per_page=100" > "$d/policies.json"
-          jq -e --argjson bot "$AUTOMATION_ACCOUNT_ID" '
+          gh api "repos/$GITHUB_REPOSITORY/rules/branches/main?per_page=100" > "$d/rules.json"
+          jq -e --argjson owner "$OWNER_ACCOUNT_ID" '
             ([.protection_rules[]? | select(.type == "required_reviewers")] | length == 1)
             and ([.protection_rules[]? | select(.type == "required_reviewers") | .reviewers[]] | length == 1)
             and ([.protection_rules[]? | select(.type == "required_reviewers") | .reviewers[]
-                  | select(.type == "User" and (.reviewer.id | type) == "number" and .reviewer.id != $bot)] | length == 1)
+                  | select(.type == "User" and .reviewer.id == $owner)] | length == 1)
             and (has("can_admins_bypass") and .can_admins_bypass == false)
             and (.deployment_branch_policy.custom_branch_policies == true)
             and (.deployment_branch_policy.protected_branches == false)
           ' "$d/environment.json" > /dev/null || { echo "environment pypi: reviewer, admin bypass or branch policy does not match the preconditions"; exit 1; }
           jq -e '
             (.branch_policies | length == 1)
-            and (.branch_policies[0].type == "tag")
-            and (.branch_policies[0].name == "verify-py-v*")
-          ' "$d/policies.json" > /dev/null || { echo "environment pypi: deployment rules are not exactly the tag pattern verify-py-v*"; exit 1; }
-          echo "environment pypi: preconditions hold"
+            and (.branch_policies[0].type == "branch")
+            and (.branch_policies[0].name == "main")
+          ' "$d/policies.json" > /dev/null || { echo "environment pypi: deployment rules are not exactly the branch main"; exit 1; }
+          jq -e '
+            (map(select(.type == "non_fast_forward")) | length >= 1)
+            and (
+              (map(select(.type == "update")) | length >= 1)
+              or (map(select(.type == "pull_request"
+                    and (.parameters.required_approving_review_count // 0) >= 1
+                    and .parameters.dismiss_stale_reviews_on_push == true
+                    and .parameters.require_last_push_approval == true)) | length >= 1)
+            )
+          ' "$d/rules.json" > /dev/null || { echo "rules on main: force pushes or direct pushes are not blocked as required"; exit 1; }
+          echo "environment pypi and rules on main: preconditions hold"
 
   build:
     name: build
     needs: test
-    if: startsWith(github.ref, 'refs/tags/verify-py-v')
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -130,7 +158,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
 
       - name: Setup Python
@@ -138,19 +165,15 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Tag names the package version
+      - name: Version typed in equals the package version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          want="${GITHUB_REF_NAME#verify-py-v}"
           have="$(python -c 'import tomllib; print(tomllib.load(open("packages/verify-py/pyproject.toml", "rb"))["project"]["version"])')"
           mod="$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' packages/verify-py/src/commertize_cas_verify/__init__.py)"
-          echo "tag=$want pyproject=$have module=$mod"
-          test -n "$want" && test "$want" = "$have" && test "$want" = "$mod"
-
-      - name: Tagged commit is on main
-        run: |
-          set -euo pipefail
-          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+          echo "input=$INPUT_VERSION pyproject=$have module=$mod commit=$GITHUB_SHA"
+          test -n "$INPUT_VERSION" && test "$INPUT_VERSION" = "$have" && test "$INPUT_VERSION" = "$mod"
 
       - name: Install build tools (exact versions)
         run: python -m pip install --only-binary=:all: --no-deps -r packages/verify-py/build-requirements.txt
@@ -180,7 +203,7 @@ jobs:
   publish:
     name: publish to PyPI
     needs: [build, preconditions]
-    if: startsWith(github.ref, 'refs/tags/verify-py-v')
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment:
@@ -195,7 +218,10 @@ jobs:
           name: dist
           path: dist/
 
+      # skip-existing: a re-run of this job uploads the same run's bytes, so a file that
+      # already reached PyPI is skipped and the rest of the pair still uploads.
       - name: Publish (trusted publishing)
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           packages-dir: dist/
+          skip-existing: true
