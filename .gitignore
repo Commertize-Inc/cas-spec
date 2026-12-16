@@ -6,3 +6,7 @@ dist/
 /packages/verify-ts/NOTICE
 .env
 .env.*
+# Python (packages/verify-py)
+__pycache__/
+*.egg-info/
+.venv/

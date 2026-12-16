@@ -61,9 +61,19 @@ const problems = [];
 for (const f of files) {
 	const rel = relative(ROOT, f);
 	const lines = readFileSync(f, "utf8").split("\n");
+	const isPy = rel.endsWith(".py");
+	let inTriple = null; // the triple quote (""" or ''') a .py line starts inside, or null
 	lines.forEach((line, i) => {
+		const startsInTriple = inTriple !== null;
+		if (isPy) for (const m of line.matchAll(/"""|'''/g)) inTriple = inTriple === null ? m[0] : inTriple === m[0] ? null : inTriple;
 		if (EXEMPT_LINES.get(rel)?.has(line)) return;
-		for (const re of PHRASES) if (re.test(line)) problems.push(`${rel}:${i + 1}: phrase ${re}`);
+		// The Python keyword that opens a raise statement is not the concept. Only that one leading keyword is
+		// dropped, only in .py code (never inside a triple-quoted string), and only when the rest has the shape of a
+		// raise statement: bare, or a name or dotted name followed by a call, the line end, or `from`. The rest of
+		// the line (its message) is still checked.
+		const RAISE_STMT = /^(\s*)raise(?=\s*$|\s+[A-Za-z_][\w.]*\s*(\(|$|\s+from\b))/;
+		const phraseLine = isPy && !startsInTriple ? line.replace(RAISE_STMT, "$1") : line;
+		for (const re of PHRASES) if (re.test(phraseLine)) problems.push(`${rel}:${i + 1}: phrase ${re}`);
 		// The Solidity keyword in an interface signature ("function f() view returns (bool)") is not the concept.
 		const specLine = /^\s*function \w+\(/.test(line) ? line.replace(/\breturns \(/g, "(") : line;
 		if ((rel.startsWith("spec/") || rel.startsWith("conformance/")) && SPEC_TERMS.test(specLine)) problems.push(`${rel}:${i + 1}: spec term "${line.match(SPEC_TERMS)[0]}"`);
