@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Commertize, Inc.
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "commertize-cas-verify"
+version = "0.1.0"
+description = "Verifier for CAS-1 (Commertize Agent Standard): credential status and signed mandates, live or offline. Read-only, no keys, no runtime dependencies. CAS is a proposed standard; no standards body has adopted it."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{ name = "Commertize, Inc." }]
+dependencies = []
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Typing :: Typed",
+]
+
+[project.urls]
+Homepage = "https://github.com/Commertize-Inc/cas-spec#readme"
+Repository = "https://github.com/Commertize-Inc/cas-spec"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/commertize_cas_verify"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/commertize_cas_verify", "tests", "README.md", "pyproject.toml", "LICENSE"]
