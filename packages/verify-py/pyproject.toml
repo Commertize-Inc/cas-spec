@@ -15,16 +15,27 @@ license = "Apache-2.0"
 license-files = ["LICENSE"]
 authors = [{ name = "Commertize, Inc." }]
 dependencies = []
+keywords = ["cas", "cas-1", "agent", "credential", "mandate", "eip-712", "verifier"]
+# Alpha: CAS-1 is a draft (cas-1.0) and a proposed standard; no standards body has adopted it.
 classifiers = [
     "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Typing :: Typed",
 ]
 
 [project.urls]
 Homepage = "https://github.com/Commertize-Inc/cas-spec#readme"
 Repository = "https://github.com/Commertize-Inc/cas-spec"
+Source = "https://github.com/Commertize-Inc/cas-spec/tree/main/packages/verify-py"
+Specification = "https://github.com/Commertize-Inc/cas-spec/blob/main/spec/CAS-S1.md"
+Issues = "https://github.com/Commertize-Inc/cas-spec/issues"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/commertize_cas_verify"]

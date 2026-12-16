@@ -64,7 +64,7 @@ Both fail closed in every case below; the differences are which reason code a fa
 
 ## Install
 
-Not published to any package index. From a clone:
+From a clone:
 
 ```bash
 cd packages/verify-py

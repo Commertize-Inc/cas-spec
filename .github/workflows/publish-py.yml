@@ -1,0 +1,201 @@
+# Publishes commertize-cas-verify (packages/verify-py) to PyPI.
+#
+# Trigger: a pushed tag of the form verify-py-v<version> only. Nothing
+# publishes on a branch push, a pull request, a release or a manual run.
+# The tag must name the version in packages/verify-py/pyproject.toml and
+# point at a commit on main.
+#
+# PRECONDITIONS. This file cannot protect a release by itself: anyone who can
+# push a branch or a tag can edit it, and its `if:`, `environment:` and
+# `needs:` lines bind only a run of the file unchanged. The protection lives
+# in settings the repository owner sets BEFORE the first tag push:
+#   1. Environment `pypi`: the repository owner's own account as the only
+#      required reviewer (never the automation account that commits here);
+#      "Allow administrators to bypass configured protection rules" off;
+#      deployment branches and tags: selected, exactly one rule, the tag
+#      pattern `verify-py-v*`.
+#   2. PyPI trusted publisher for commertize-cas-verify (pending publisher
+#      until the first upload): owner Commertize-Inc, repository cas-spec,
+#      workflow publish-py.yml, environment pypi.
+# The `preconditions` job reads setting 1 (GET only, read-only permissions)
+# and fails the run, so the job that names `pypi` never starts, unless the
+# environment has exactly one required reviewer, a user who is not the
+# automation account (numeric user id), admin bypass reads false, and the
+# deployment rules are exactly the tag pattern above. It cannot see PyPI's
+# settings or check that the reviewer is the owner's own account: those stay
+# owner checks.
+#
+# No registry secret is stored: PyPI trusted publishing (OIDC). Only the
+# publish job holds the OIDC write permission, and it runs no repository code: it
+# downloads the built files and hands them to the pinned publish action.
+# Build tools are installed as wheels at exact versions, every dependency
+# listed (packages/verify-py/build-requirements.txt), and the build runs
+# without isolation, so no unlisted package is fetched at build time.
+# Actions pinned by full commit SHA, each read from the action's repository
+# with gh on 2026-12-16 (tag ref, dereferenced when annotated).
+name: publish-py
+
+on:
+  push:
+    tags:
+      - "verify-py-v*"
+
+permissions: {}
+
+concurrency:
+  group: publish-py-cas-verify
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: test (python ${{ matrix.python }})
+    if: startsWith(github.ref, 'refs/tags/verify-py-v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: true
+      matrix:
+        python: ["3.10", "3.11", "3.12", "3.13"]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+
+      # Every case in conformance/vectors/cas-1.0.json, in each of its modes.
+      - name: Conformance vectors (conformance/vectors)
+        working-directory: packages/verify-py
+        env:
+          PYTHONPATH: src
+        run: python -m unittest -v tests.test_conformance
+
+      - name: Package tests
+        working-directory: packages/verify-py
+        env:
+          PYTHONPATH: src
+        run: python -m unittest discover -s tests -t .
+
+  preconditions:
+    name: release preconditions
+    if: startsWith(github.ref, 'refs/tags/verify-py-v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      # GET only. A missing environment is a 404, which fails this step.
+      - name: Environment pypi matches the preconditions
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          AUTOMATION_ACCOUNT_ID: "282965967"
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/pypi-settings"
+          mkdir -p "$d"
+          gh api "repos/$GITHUB_REPOSITORY/environments/pypi" > "$d/environment.json"
+          gh api "repos/$GITHUB_REPOSITORY/environments/pypi/deployment-branch-policies?per_page=100" > "$d/policies.json"
+          jq -e --argjson bot "$AUTOMATION_ACCOUNT_ID" '
+            ([.protection_rules[]? | select(.type == "required_reviewers")] | length == 1)
+            and ([.protection_rules[]? | select(.type == "required_reviewers") | .reviewers[]] | length == 1)
+            and ([.protection_rules[]? | select(.type == "required_reviewers") | .reviewers[]
+                  | select(.type == "User" and (.reviewer.id | type) == "number" and .reviewer.id != $bot)] | length == 1)
+            and (has("can_admins_bypass") and .can_admins_bypass == false)
+            and (.deployment_branch_policy.custom_branch_policies == true)
+            and (.deployment_branch_policy.protected_branches == false)
+          ' "$d/environment.json" > /dev/null || { echo "environment pypi: reviewer, admin bypass or branch policy does not match the preconditions"; exit 1; }
+          jq -e '
+            (.branch_policies | length == 1)
+            and (.branch_policies[0].type == "tag")
+            and (.branch_policies[0].name == "verify-py-v*")
+          ' "$d/policies.json" > /dev/null || { echo "environment pypi: deployment rules are not exactly the tag pattern verify-py-v*"; exit 1; }
+          echo "environment pypi: preconditions hold"
+
+  build:
+    name: build
+    needs: test
+    if: startsWith(github.ref, 'refs/tags/verify-py-v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Tag names the package version
+        run: |
+          set -euo pipefail
+          want="${GITHUB_REF_NAME#verify-py-v}"
+          have="$(python -c 'import tomllib; print(tomllib.load(open("packages/verify-py/pyproject.toml", "rb"))["project"]["version"])')"
+          mod="$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' packages/verify-py/src/commertize_cas_verify/__init__.py)"
+          echo "tag=$want pyproject=$have module=$mod"
+          test -n "$want" && test "$want" = "$have" && test "$want" = "$mod"
+
+      - name: Tagged commit is on main
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+
+      - name: Install build tools (exact versions)
+        run: python -m pip install --only-binary=:all: --no-deps -r packages/verify-py/build-requirements.txt
+
+      - name: Build sdist and wheel
+        working-directory: packages/verify-py
+        run: python -m build --no-isolation --sdist --wheel --outdir dist
+
+      # The built wheel, installed into a fresh venv with no source path, runs the same tests.
+      - name: Test the built wheel
+        working-directory: packages/verify-py
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/wheel-venv"
+          "$RUNNER_TEMP/wheel-venv/bin/python" -m pip install --no-index --no-deps dist/*.whl
+          "$RUNNER_TEMP/wheel-venv/bin/python" -c 'import commertize_cas_verify as m, sys; p = m.__file__; print(p); sys.exit(0 if "site-packages" in p else 1)'
+          "$RUNNER_TEMP/wheel-venv/bin/python" -m unittest discover -s tests -t .
+
+      - name: Upload dist
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: packages/verify-py/dist/
+          if-no-files-found: error
+          retention-days: 5
+
+  publish:
+    name: publish to PyPI
+    needs: [build, preconditions]
+    if: startsWith(github.ref, 'refs/tags/verify-py-v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: pypi
+      url: https://pypi.org/project/commertize-cas-verify/
+    permissions:
+      id-token: write
+    steps:
+      - name: Download dist
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist/
+
+      - name: Publish (trusted publishing)
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: dist/
